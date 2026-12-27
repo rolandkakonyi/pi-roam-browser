@@ -133,18 +133,28 @@ class Project {
 		});
 	}
 
-	private async create(group: Group) {
-		this.context ??= this.launch()
+	private launchContext() {
+		const launching = this.launch()
 			.then((context) => {
 				context.setDefaultTimeout(10_000);
 				context.setDefaultNavigationTimeout(30_000);
 				this.blank = context.pages()[0];
+				context.once("close", () => {
+					if (this.context !== launching) return;
+					this.context = undefined;
+					this.blank = undefined;
+				});
 				return context;
 			})
 			.catch((error) => {
-				this.context = undefined;
+				if (this.context === launching) this.context = undefined;
 				throw error;
 			});
+		return launching;
+	}
+
+	private async create(group: Group) {
+		this.context ??= this.launchContext();
 		const context = await this.context;
 		const blank = this.blank;
 		this.blank = undefined;
