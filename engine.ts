@@ -25,6 +25,19 @@ const viewport = { width: 1280, height: 800 };
 const idleTimeout = 30 * 60 * 1000;
 const titleIntervalMs = 500;
 const screencast = { format: "jpeg", quality: 88 } as const;
+const deviceScaleFactor = process.env.PI_BROWSER_DEVICE_SCALE === "2" ? 2 : 1;
+// Chromium emits baseline JPEGs. SOF0 stores the encoded height and width
+// immediately after the marker, segment length and sample precision.
+const sof = Buffer.from([0xff, 0xc0]);
+function matchesViewport(frame: Buffer, size: Viewport) {
+	const offset = frame.indexOf(sof);
+	return (
+		offset >= 0 &&
+		offset + 9 <= frame.length &&
+		frame.readUInt16BE(offset + 5) === size.height * deviceScaleFactor &&
+		frame.readUInt16BE(offset + 7) === size.width * deviceScaleFactor
+	);
+}
 let revision = 0;
 
 class Tab {
@@ -164,7 +177,11 @@ class Tab {
 				void session.send("Emulation.setVisibleSize", size).catch(() => {});
 				return;
 			}
-			this.frame = Buffer.from(data, "base64");
+			// The first JPEG after a restart can still use the old aspect
+			// ratio even when CDP metadata already describes the new viewport.
+			const frame = Buffer.from(data, "base64");
+			if (size && !matchesViewport(frame, size)) return;
+			this.frame = frame;
 			this.scroll = { x: metadata.scrollOffsetX, y: metadata.scrollOffsetY };
 			this.revision = ++revision;
 			this.wake();
@@ -373,7 +390,6 @@ class Project {
 	}
 
 	private async create(group: Group) {
-		const deviceScaleFactor = process.env.PI_BROWSER_DEVICE_SCALE === "2" ? 2 : 1;
 		this.context ??= this.chromium
 			.launchPersistentContext(this.profile, {
 				channel: "chromium",

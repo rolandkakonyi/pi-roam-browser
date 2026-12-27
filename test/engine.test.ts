@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess, { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -126,6 +127,29 @@ test("a delayed title does not block pane frames or supply an agent's tab list",
 	const tabs = (await run({ action: "tabs" })).result as BrowserState;
 	assert.equal(tabs.tabs[0].title, "Updated");
 	await until(state, (s) => s.tabs[0].title === "Updated");
+});
+
+test("screencast drops a stale JPEG even when Chromium reports the new viewport", async (t) => {
+	const { run, state, evaluate } = await fixture(t);
+	const launch = t.mock.method(chromium, "launchPersistentContext");
+	await run({ action: "new" });
+	const context = await launch.mock.calls[0].result!;
+	const session = Object.assign(new EventEmitter(), { send: async () => {}, detach: async () => {} });
+	t.mock.method(context, "newCDPSession", async () => session);
+	const initial = await state();
+	await run({ action: "resize", width: 412, height: 674 });
+	const deliver = async (height: number) => {
+		const data = await evaluate(`(() => {
+			const image = document.createElement("canvas");
+			image.width = 412 * devicePixelRatio;
+			image.height = ${height} * devicePixelRatio;
+			return image.toDataURL("image/jpeg").split(",")[1];
+		})()`);
+		session.emit("Page.screencastFrame", { data, metadata: { deviceWidth: 412, deviceHeight: 674 }, sessionId: 1 });
+		return state(initial.revision);
+	};
+	assert.equal((await deliver(258)).revision, initial.revision);
+	assert.ok((await deliver(674)).frame);
 });
 
 test("screencast pixels match the viewport on high-density displays", async (t) => {
