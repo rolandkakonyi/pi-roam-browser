@@ -56,6 +56,24 @@ async function until(state: () => Promise<BrowserState>, matches: (snapshot: Bro
 	assert.fail("Timed out waiting for browser state");
 }
 
+test("new tabs share one relaunch after Chromium crashes", async (t) => {
+	const launch = t.mock.method(chromium, "launchPersistentContext");
+	const { run } = await fixture(t);
+	await run({ action: "new" });
+	const context = await launch.mock.calls[0].result;
+	assert(context);
+	const session = await context.newCDPSession(context.pages()[0]);
+	const closed = context.waitForEvent("close");
+	await session.send("Browser.crash").catch(() => {});
+	await closed;
+
+	await run({ action: "new" });
+	await run({ action: "new" });
+	assert.equal(launch.mock.callCount(), 2);
+	const state = (await run({ action: "tabs" })).result as BrowserState;
+	assert.equal(state.tabs.length, 2);
+});
+
 test("pane measurements resize automatic tabs without taking over or replacing an agent's viewport", async (t) => {
 	const { human, run, evaluate } = await fixture(t);
 	const pane = { width: 509, height: 714 };
