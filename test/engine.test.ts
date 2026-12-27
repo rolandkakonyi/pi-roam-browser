@@ -47,13 +47,16 @@ async function fixture(t: TestContext, idle?: number) {
 }
 
 async function until(state: () => Promise<BrowserState>, matches: (snapshot: BrowserState) => boolean) {
+	// The first request may launch Chromium. Give the screencast its
+	// own deadline once there is a browser to produce the first frame.
+	let snapshot = await state();
 	const deadline = Date.now() + 5000;
-	do {
-		const snapshot = await state();
-		if (matches(snapshot)) return snapshot;
+	while (!matches(snapshot)) {
+		if (Date.now() >= deadline) assert.fail("Timed out waiting for browser state");
 		await delay(30);
-	} while (Date.now() < deadline);
-	assert.fail("Timed out waiting for browser state");
+		snapshot = await state();
+	}
+	return snapshot;
 }
 
 test("new tabs share one relaunch after Chromium crashes", async (t) => {
