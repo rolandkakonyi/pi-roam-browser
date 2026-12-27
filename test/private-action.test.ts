@@ -177,6 +177,14 @@ test("bind a transient popup to one private conversation, page and pause", async
 	assert.deepEqual((await state(a)).toolbar, action.info);
 	await engine.run(a, { action: "switch", tab: first.active });
 	await launchPopup();
+	// A new participant locks this pane. The owner can apply sharing as
+	// soon as the form appears, even while extension cleanup is in flight.
+	const locked = { ...a, locked: true };
+	assert.equal((await engine.run(locked, { action: "state" })).state, undefined);
+	await engine.run(locked, { action: "share", mode: "isolated" });
+	assert.deepEqual(await extensions(), []);
+	await engine.run({ ...a, grant: engine.grantFor("a") }, { action: "share", mode: "private" });
+	await launchPopup();
 	await engine.run(a, { action: "navigate", url });
 	assert.deepEqual(await extensions(), []);
 	// Fail the popup's own uninstall. A competing uninstall can close the

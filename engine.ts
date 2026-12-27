@@ -755,7 +755,13 @@ export class BrowserEngine {
 			!scope.grant &&
 			!scope.revokeOnly;
 		if (popup && !privateOwner) throw new Error("Extensions require a private local owner session.");
-		if (scope.machine || scope.locked) this.projects.get(scope.project)?.popupFor(scope.conversation)?.dismiss();
+		if (scope.machine || scope.locked) {
+			const revoked = this.projects.get(scope.project)?.popupFor(scope.conversation);
+			// Hide private pixels immediately, but finish this pane's uninstall
+			// before applying sharing. A different pane's popup still blocks it.
+			if (command.action === "share") await revoked?.close();
+			else revoked?.dismiss();
+		}
 		const remote = await this.remotes.run(
 			scope,
 			command,
