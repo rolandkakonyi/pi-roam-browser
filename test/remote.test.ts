@@ -1,9 +1,11 @@
 /// <reference lib="esnext.disposable" />
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, request } from "node:http";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer, request, type Server } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +15,32 @@ import { Connection, piEnvDaemons } from "@earendil-works/pi-roam/v1/server";
 import { chromium } from "playwright";
 import { BrowserEngine } from "../engine.ts";
 import type { Command, Scope } from "../protocol.ts";
-import { remoteOrigin, remoteProxy } from "../remote-proxy.ts";
+import { remoteProxy } from "../remote-proxy.ts";
+
+function hotReload(server: Server) {
+	server.on("upgrade", (req, socket) => {
+		assert.equal(req.headers["proxy-authorization"], undefined);
+		assert.equal(req.url, "/reload");
+		const accept = createHash("sha1")
+			.update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+			.digest("base64");
+		socket.on("error", () => socket.destroy());
+		socket.write(
+			`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+		);
+		// Simulate a hot reload notification after the browser subscribes.
+		socket.once("data", () => socket.end(Buffer.from([0x81, 2, 79, 75])));
+	});
+}
+
+function subscribe(url: string) {
+	return `new Promise((resolve,reject)=>{
+		const ws=new WebSocket(${JSON.stringify(url)});
+		ws.onopen=()=>ws.send("subscribe");
+		ws.onerror=()=>reject(Error("WebSocket failed"));
+		ws.onmessage=event=>resolve(event.data);
+	})`;
+}
 
 async function fixture(t: TestContext) {
 	// TestContext.after runs in registration order. Release all profile and
@@ -27,22 +54,26 @@ async function fixture(t: TestContext) {
 	const connection = new Connection({ command: [daemon] });
 	cleanup.defer(() => connection.close());
 	const hits: string[] = [];
-	const trapped: string[] = [];
-	const trap = createServer((req, res) => {
-		trapped.push(req.url!);
+	const secondary: string[] = [];
+	const second = createServer((req, res) => {
+		secondary.push(req.url!);
+		assert.equal(req.headers["proxy-authorization"], undefined);
+		res.setHeader("Access-Control-Allow-Origin", "*");
 		res.end();
 	});
 	cleanup.defer(() => {
-		trap.close();
+		second.close();
 	});
-	trap.listen(0, "127.0.0.1");
-	await once(trap, "listening");
-	const trapAddress = trap.address();
-	assert(trapAddress && typeof trapAddress !== "string");
-	const other = `http://127.0.0.1:${trapAddress.port}/`;
+	hotReload(second);
+	second.listen(0, "127.0.0.1");
+	await once(second, "listening");
+	const secondAddress = second.address();
+	assert(secondAddress && typeof secondAddress !== "string");
+	const other = `http://127.0.0.1:${secondAddress.port}/`;
 	const server = createServer(async (req, res) => {
 		hits.push(req.url!);
 		assert.equal(req.headers["proxy-authorization"], undefined);
+		if (req.url === "/challenge") return res.writeHead(407, { "Proxy-Authenticate": "Basic" }).end();
 		if (req.url === "/redirect") return res.writeHead(302, { location: other }).end();
 		if (req.url === "/post?q=1") {
 			let data = "";
@@ -58,27 +89,27 @@ async function fixture(t: TestContext) {
 	await once(server, "listening");
 	const address = server.address();
 	assert(address && typeof address !== "string");
-	const origin = remoteOrigin(`http://localhost:${address.port}`);
-	return { cleanup, home, host: { connection, home }, origin, hits, trapped, other };
+	const origin = new URL(`http://localhost:${address.port}`);
+	return { cleanup, home, host: { connection, home }, origin, hits, secondary, other };
 }
 
 function credentials(proxy: { username: string; password: string }) {
 	return `Basic ${Buffer.from(`${proxy.username}:${proxy.password}`).toString("base64")}`;
 }
 
-test("remote proxy requires authentication and forwards HTTP only to its single approved remote origin", async (t) => {
-	const { cleanup, host, origin, hits } = await fixture(t);
+test("remote proxy requires authentication and forwards multi-origin HTTP without passing proxy credentials", async (t) => {
+	const { cleanup, host, origin, hits, other, secondary } = await fixture(t);
 	const { proxy, close } = await remoteProxy(
 		async () => host,
-		origin,
+		"follow",
 		() => assert.fail("helper lost"),
 	);
 	cleanup.defer(close);
-	async function post(path: string, auth = credentials(proxy)) {
+	async function post(path: string, auth = credentials(proxy), authority = new URL(path).host) {
 		const req = request(proxy.server, {
 			method: "POST",
 			path,
-			headers: { Host: new URL(path).host, "Proxy-Authorization": auth },
+			headers: { Host: authority, "Proxy-Authorization": auth },
 		});
 		req.end("payload");
 		const [reply] = await once(req, "response");
@@ -87,21 +118,25 @@ test("remote proxy requires authentication and forwards HTTP only to its single 
 		return { status: reply.statusCode, text };
 	}
 	assert.equal((await post(origin.href, "wrong")).status, 407);
-	assert.equal((await post(origin.href.replace("localhost", "127.0.0.1"))).status, 403);
-	assert.equal((await post("http://localhost:9000/")).status, 403);
-	assert.equal((await post("http://untrusted.invalid/")).status, 403);
+	assert.equal((await post(origin.href, credentials(proxy), new URL(other).host)).status, 403);
+	for (const path of ["ftp://localhost/", "https://localhost/", "http://user@localhost/", "http://localhost:0/"]) {
+		assert.equal((await post(path)).status, 403);
+	}
 	assert.deepEqual(hits, []);
 	assert.deepEqual(await post(`${origin.href}post?q=1`), { status: 200, text: "payload" });
-	assert.equal((await post(`${origin.href}redirect`)).status, 403);
-	assert.deepEqual(hits, ["/post?q=1", "/redirect"]);
+	assert.equal((await post(`${origin.href}redirect`)).status, 302);
+	assert.equal((await post(`${origin.href}challenge`)).status, 403);
+	assert.equal((await post(other)).status, 200);
+	assert.deepEqual(secondary, ["/"]);
+	assert.deepEqual(hits, ["/post?q=1", "/redirect", "/challenge"]);
 });
 
-test("only an authenticated CONNECT to the approved HTTPS authority reaches the remote socket", async (t) => {
+test("CONNECT requires proxy authentication and a valid host and port", async (t) => {
 	const { cleanup, host, origin, hits } = await fixture(t);
 	origin.protocol = "https:";
 	const { proxy, close } = await remoteProxy(
 		async () => host,
-		origin,
+		"follow",
 		() => assert.fail("helper lost"),
 	);
 	cleanup.defer(close);
@@ -115,7 +150,9 @@ test("only an authenticated CONNECT to the approved HTTPS authority reaches the 
 		return data;
 	}
 	assert.match(await tunnel(origin.host, "wrong"), /^HTTP\/1.1 407/);
-	assert.match(await tunnel("localhost:9000"), /^HTTP\/1.1 403/);
+	for (const bad of ["localhost", "localhost:0", "localhost:65536", "user@localhost:80", "localhost:80/path"]) {
+		assert.match(await tunnel(bad), /^HTTP\/1.1 403/);
+	}
 	assert.deepEqual(hits, []);
 	assert.match(await tunnel(origin.host), /SSH fixture/);
 	assert.deepEqual(hits, ["/tunnel"]);
@@ -131,7 +168,7 @@ test("an existing CONNECT tunnel stops forwarding when the owner loses access", 
 			if (!permitted) throw new Error("Access revoked");
 			return host;
 		},
-		origin,
+		"follow",
 		lost,
 	);
 	cleanup.defer(close);
@@ -152,6 +189,33 @@ test("an existing CONNECT tunnel stops forwarding when the owner loses access", 
 	assert.equal(lost.mock.callCount(), 1);
 });
 
+test("an idle Local tunnel closes when SSH access is revoked, even without pane requests", async (t) => {
+	const { cleanup, host, origin } = await fixture(t);
+	let permitted = true;
+	const lost = t.mock.fn();
+	const { proxy, close } = await remoteProxy(
+		async () => {
+			if (!permitted) throw new Error("Access revoked");
+			return host;
+		},
+		"local",
+		lost,
+	);
+	cleanup.defer(close);
+	const socket = connect(Number(new URL(proxy.server).port), "127.0.0.1");
+	cleanup.defer(() => {
+		socket.destroy();
+	});
+	socket.write(
+		`CONNECT ${origin.host} HTTP/1.1\r\nHost: ${origin.host}\r\nProxy-Authorization: ${credentials(proxy)}\r\n\r\n`,
+	);
+	assert.match(String((await once(socket, "data"))[0]), /200 Connection Established/);
+	const ended = once(socket, "close", { signal: AbortSignal.timeout(15000) });
+	permitted = false;
+	await ended;
+	assert.equal(lost.mock.callCount(), 1);
+});
+
 const scope: Scope = {
 	project: "project",
 	conversation: "one",
@@ -161,36 +225,37 @@ const scope: Scope = {
 };
 
 test("only owner opt-in opens SSH; a disposable, proxied browser shares the project pause but not its data", async (t) => {
-	const { cleanup, home, host, origin, hits, trapped, other } = await fixture(t);
+	const { cleanup, home, host, origin, hits, secondary, other } = await fixture(t);
 	const engine = new BrowserEngine(join(home, "profiles"), chromium);
 	cleanup.defer(() => engine.close());
 	const launch = t.mock.method(chromium, "launchPersistentContext");
 	const reach = t.mock.fn(async () => host);
 	const local = { ...scope, machine: undefined, conversation: "local", agent: true };
-	let grant: string | undefined;
+	let grant: string | undefined = scope.machine;
 	const owner = (command: Command) => engine.run(scope, command, reach, grant);
 	const agent = (command: Command) => engine.run({ ...scope, agent: true }, command, reach);
-	const approve = { action: "connect", machine: scope.machine!, origin: origin.origin } as const;
+	const approve = { action: "connect", machine: scope.machine!, network: "follow" } as const;
 	const state = async () => (await engine.run(scope, { action: "state" }, reach)).state!;
-	assert.equal((await owner({ action: "state" })).remote?.machine, scope.machine);
+	assert.equal((await engine.run(scope, { action: "state" }, reach)).remote?.machine, scope.machine);
 	await assert.rejects(agent(approve), /owner/);
 	await assert.rejects(agent({ action: "tabs" }), /owner/);
 	await assert.rejects(owner({ ...approve, machine: "other" }), /changed/);
-	for (const invalid of [
-		"http://untrusted.invalid:8080",
-		"file:///tmp/fixture",
-		"http://localhost:3000/path",
-		"http://127.0.0.1:99999",
-		"http://a@localhost:3000",
-		"http://localhost:0",
-	]) {
-		await assert.rejects(owner({ ...approve, origin: invalid }), /loopback/);
-	}
+	await assert.rejects(engine.run(scope, approve, reach, "stale"), /changed/);
+	await assert.rejects(
+		owner({ action: "connect", machine: scope.machine!, origin: origin.origin } as unknown as Command),
+		/changed/,
+	);
 	assert.equal(reach.mock.callCount(), 0);
 	assert.equal(launch.mock.callCount(), 0);
 	await owner(approve);
 	const first = await state();
 	grant = first.remote!.id;
+	assert.equal(first.remote!.network, "follow");
+	assert.equal(first.tabs[0].url, "about:blank");
+	assert.equal(hits.length, 0);
+	await assert.rejects(owner({ ...approve, network: "local" }), /changed/);
+	await assert.rejects(engine.run({ ...scope, conversation: "different" }, { action: "tabs" }, reach, grant), /owner/);
+	await owner({ action: "navigate", url: origin.href });
 	await assert.rejects(engine.run(scope, { action: "state" }, reach, "stale"), /changed/);
 	assert.equal(
 		((await owner({ action: "tabs" })).result as { tabs: { title: string }[] }).tabs[0].title,
@@ -201,36 +266,33 @@ test("only owner opt-in opens SSH; a disposable, proxied browser shares the proj
 	const options = launch.mock.calls[0].arguments[1]!;
 	assert.equal(options.chromiumSandbox, true);
 	assert.equal(options.acceptDownloads, false);
+	assert.equal(options.serviceWorkers, "block");
 	assert.equal(options.proxy?.bypass, "<-loopback>");
 	assert.ok(options.proxy?.password);
 	await assert.rejects(engine.run(local, { action: "tabs" }), /human control/);
 	await assert.rejects(engine.run(scope, { action: "resume" }, reach), /changed/);
 	await owner({ action: "resume" });
+	assert.equal((await agent({ action: "evaluate", script: `fetch("${other}").then(r=>r.ok)` })).result, true);
+	assert.equal((await agent({ action: "evaluate", script: "fetch('/redirect').then(r=>r.status)" })).result, 200);
+	assert.deepEqual(secondary, ["/", "/"]);
 	assert.equal(
-		(await agent({ action: "evaluate", script: `fetch("${other}",{mode:"no-cors"}).then(()=>true,()=>false)` }))
-			.result,
-		false,
+		(await agent({ action: "evaluate", script: subscribe(`${other.replace("http:", "ws:")}reload`) })).result,
+		"OK",
 	);
-	assert.equal((await agent({ action: "evaluate", script: "fetch('/redirect').then(r=>r.status)" })).result, 403);
-	assert.deepEqual(trapped, []);
 	await agent({ action: "evaluate", script: "localStorage.test='remote'" });
 	await engine.run(local, { action: "navigate", url: origin.href });
 	assert.equal((await engine.run(local, { action: "evaluate", script: "localStorage.test ?? null" })).result, null);
 	await engine.run({ ...local, agent: false }, { action: "takeover" });
 	await assert.rejects(agent({ action: "tabs" }), /human control/);
 	await owner({ action: "resume" });
-	for (const url of [
-		"https://untrusted.invalid",
-		"file:///dev/null",
-		"http://localhost:9000",
-		`blob:${origin.href}`,
-	]) {
-		await assert.rejects(agent({ action: "navigate", url }), /approved/);
+	for (const url of ["http://user@localhost/", "file:///dev/null", "ftp://localhost/", `blob:${origin.href}`]) {
+		await assert.rejects(agent({ action: "navigate", url }), /HTTP/);
 	}
 	await assert.rejects(agent({ action: "upload", selector: "input", path: "demo" }), /unavailable/);
 	await assert.rejects(agent({ action: "download", selector: "a", path: "demo" }), /unavailable/);
 	await assert.rejects(owner({ action: "saveImage", x: 1, y: 1, path: "image.png" }), /unavailable/);
 	await assert.rejects(owner({ action: "desktop", origin: origin.origin }), /unavailable/);
+	await assert.rejects(owner({ action: "share", mode: "authenticated", confirmSignIns: true }), /unavailable/);
 	await assert.rejects(agent({ action: "disconnect" }), /owner/);
 	assert.ok(hits.includes("/"));
 	await owner({ action: "takeover" });
@@ -243,34 +305,134 @@ test("only owner opt-in opens SSH; a disposable, proxied browser shares the proj
 	await assert.rejects(agent({ action: "tabs" }), /owner/);
 });
 
-test("SSH never falls back to local loopback when the stdio helper fails", async (t) => {
-	const { cleanup, home, host, origin, hits } = await fixture(t);
+test("Chromium checks HTTPS certificates and tunnels HTTPS and secure hot reload through pi-env", async (t) => {
+	const { cleanup, home, host } = await fixture(t);
+	const keyPath = join(home, "key.pem");
+	const cert = execFileSync(
+		"openssl",
+		["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", keyPath, "-days", "1", "-subj", "/CN=localhost"],
+		{ stdio: ["ignore", "pipe", "pipe"] },
+	);
+	const secure = createSecureServer({ key: await readFile(keyPath), cert }, (req, res) => {
+		assert.equal(req.headers["proxy-authorization"], undefined);
+		res.end("SSH secure");
+	});
+	hotReload(secure);
+	cleanup.defer(() => {
+		secure.close();
+	});
+	secure.listen(0, "127.0.0.1");
+	await once(secure, "listening");
+	const address = secure.address();
+	assert(address && typeof address !== "string");
+	const authority = `localhost:${address.port}`;
+	const url = `https://${authority}/`;
+	const reach = async () => host;
 	const engine = new BrowserEngine(join(home, "profiles"), chromium);
 	cleanup.defer(() => engine.close());
-	const reach = async () => host;
-	await engine.run(scope, { action: "connect", machine: scope.machine!, origin: origin.origin }, reach);
+	await engine.run(scope, { action: "connect", machine: scope.machine!, network: "follow" }, reach, scope.machine);
 	const grant = (await engine.run(scope, { action: "state" }, reach)).state!.remote!.id;
-	await host.connection.close();
-	await assert.rejects(engine.run(scope, { action: "navigate", url: `${origin.href}probe` }, reach, grant));
-	assert(!hits.includes("/probe"));
-	assert.ok((await engine.run(scope, { action: "state" }, reach)).remote);
+	await assert.rejects(engine.run(scope, { action: "navigate", url }, reach, grant), /ERR_CERT_/);
+	await engine.run(scope, { action: "disconnect" }, reach, grant);
+
+	// Trust only the synthetic server's ephemeral key in a separate test browser.
+	const spki = new X509Certificate(cert).publicKey.export({ format: "der", type: "spki" });
+	const fingerprint = createHash("sha256").update(spki).digest("base64");
+	const { proxy, close } = await remoteProxy(reach, "follow", () => assert.fail("helper lost"));
+	cleanup.defer(close);
+	const calls = t.mock.method(host.connection, "request");
+	const context = await chromium.launchPersistentContext("", {
+		channel: "chromium",
+		chromiumSandbox: true,
+		proxy,
+		args: [`--ignore-certificate-errors-spki-list=${fingerprint}`],
+	});
+	cleanup.defer(() => context.close());
+	const page = context.pages()[0];
+	assert.equal(await (await page.goto(url))?.text(), "SSH secure");
+	assert.equal(await page.evaluate(subscribe(`wss://${authority}/reload`)), "OK");
+	const helpers = calls.mock.calls.filter(({ arguments: [op] }) => op === "process");
+	assert.ok(helpers.length >= 2);
+	for (const call of helpers) {
+		const { argv } = call.arguments[1] as { argv: string[] };
+		assert.deepEqual(argv.slice(-2), ["localhost", String(address.port)]);
+	}
 });
 
+test("Local uses the Pi server without a remote helper or project sign-ins and still expires with SSH", async (t) => {
+	const { cleanup, home, host, origin, hits, other } = await fixture(t);
+	const engine = new BrowserEngine(join(home, "profiles"), chromium);
+	cleanup.defer(() => engine.close());
+	const project = { ...scope, machine: undefined, conversation: "local" };
+	await engine.run(project, { action: "navigate", url: origin.href });
+	await engine.run(project, { action: "evaluate", script: "localStorage.test='signed in'" });
+	const calls = t.mock.method(host.connection, "request");
+	const reach = async () => host;
+	const approve = { action: "connect", machine: scope.machine!, network: "local" } as const;
+	await assert.rejects(engine.run({ ...scope, agent: true }, approve, reach), /owner/);
+	await engine.run(scope, approve, reach, scope.machine);
+	const state = async () => engine.run(scope, { action: "state" }, reach);
+	const first = (await state()).state!;
+	assert.equal(first.control, "human");
+	assert.equal(first.remote!.network, "local");
+	const owner = (command: Command) => engine.run(scope, command, reach, first.remote!.id);
+	await owner({ action: "navigate", url: origin.href });
+	assert.equal((await owner({ action: "evaluate", script: "localStorage.test ?? null" })).result, null);
+	assert.equal(
+		(await owner({ action: "evaluate", script: subscribe(`${other.replace("http:", "ws:")}reload`) })).result,
+		"OK",
+	);
+	await assert.rejects(owner({ action: "desktop", origin: origin.origin }), /unavailable/);
+	await assert.rejects(owner({ action: "upload", selector: "input", path: "demo" }), /unavailable/);
+	await assert.rejects(
+		owner({ action: "openPopup", tab: first.active, url: origin.href, confirmAction: "test" }),
+		/private local/,
+	);
+	await assert.rejects(owner({ action: "share", mode: "isolated" }), /unavailable/);
+	assert.equal(calls.mock.callCount(), 0);
+	await host.connection.close();
+	await assert.rejects(owner({ action: "navigate", url: `${origin.href}stale` }), /changed/);
+	assert.ok((await state()).remote);
+	assert.ok(!hits.includes("/stale"));
+});
+
+for (const failure of ["transport", "helper"]) {
+	test(`SSH never falls back to local loopback when the ${failure} fails`, async (t) => {
+		const { cleanup, home, host, origin, hits } = await fixture(t);
+		const engine = new BrowserEngine(join(home, "profiles"), chromium);
+		cleanup.defer(() => engine.close());
+		const reach = async () => host;
+		await engine.run(scope, { action: "connect", machine: scope.machine!, network: "follow" }, reach, scope.machine);
+		const grant = (await engine.run(scope, { action: "state" }, reach)).state!.remote!.id;
+		if (failure === "transport") await host.connection.close();
+		const dispatch =
+			failure === "helper"
+				? t.mock.method(host.connection, "request", async () => {
+						throw new Error("Remote process unavailable");
+					})
+				: undefined;
+		await assert.rejects(engine.run(scope, { action: "navigate", url: `${origin.href}probe` }, reach, grant));
+		if (dispatch) assert.equal(dispatch.mock.calls[0].arguments[0], "process");
+		assert(!hits.includes("/probe"));
+		assert.ok((await engine.run(scope, { action: "state" }, reach)).remote);
+	});
+}
+
 test("SSH approvals end on location or connection changes; stale pane input cannot launch local Chromium", async (t) => {
-	const { cleanup, home, host, origin } = await fixture(t);
+	const { cleanup, home, host } = await fixture(t);
 	const engine = new BrowserEngine(join(home, "profiles"), chromium);
 	cleanup.defer(() => engine.close());
 	const launch = t.mock.method(chromium, "launchPersistentContext");
 	const reach = async () => host;
-	const approve = { action: "connect", machine: scope.machine!, origin: origin.origin } as const;
-	await engine.run(scope, approve, reach);
+	const approve = { action: "connect", machine: scope.machine!, network: "follow" } as const;
+	await engine.run(scope, approve, reach, scope.machine);
 	const grant = (await engine.run(scope, { action: "state" }, reach)).state!.remote!.id;
 	const local = { ...scope, machine: undefined };
 	await assert.rejects(engine.run(local, { action: "state" }), /changed/);
 	await assert.rejects(engine.run(local, { action: "type", text: "stale" }, undefined, grant), /changed/);
 	assert.equal(launch.mock.callCount(), 1);
 	assert.ok((await engine.run(scope, { action: "state" }, reach)).remote);
-	await engine.run(scope, approve, reach);
+	await engine.run(scope, approve, reach, scope.machine);
 	const replacement = await fixture(t);
 	await assert.rejects(
 		engine.run(scope, { action: "state" }, async () => replacement.host),
@@ -294,7 +456,7 @@ test("a background request after access is revoked cannot start a helper", async
 			if (!allowed) throw new Error("Access revoked");
 			return host;
 		},
-		origin,
+		"follow",
 		lost,
 	);
 	cleanup.defer(close);
@@ -330,7 +492,7 @@ test("restarting the daemon on the same connection cannot carry over SSH approva
 	});
 	cleanup.defer(() => connection.close());
 	const lost = t.mock.fn();
-	const { proxy, close } = await remoteProxy(async () => ({ connection, home }), origin, lost);
+	const { proxy, close } = await remoteProxy(async () => ({ connection, home }), "follow", lost);
 	cleanup.defer(close);
 	const before = await connection.session();
 	interrupt!();

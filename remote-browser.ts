@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { BrowserContext } from "playwright";
-import type { Command, Reply, Scope } from "./protocol.ts";
-import { allowed, type RemoteHost, remoteOrigin, remoteProxy } from "./remote-proxy.ts";
+import type { Command, Network, Reply, Scope } from "./protocol.ts";
+import { type RemoteHost, remoteProxy } from "./remote-proxy.ts";
 
 type Proxy = Awaited<ReturnType<typeof remoteProxy>>;
 type Profile = {
@@ -9,26 +8,13 @@ type Profile = {
 	waitForChange(conversation: string, since: number): Promise<void> | undefined;
 	close(): Promise<void>;
 };
-export type RemoteProfile = { proxy: Proxy["proxy"]; origin: string; dispose(): void };
-type Grant = { scope: Scope; id: string; origin: string; host?: RemoteHost; profile?: Profile; ready: boolean };
+export type RemoteProfile = { proxy: Proxy["proxy"]; dispose(): void };
+type Grant = { scope: Scope; id: string; network: Network; tunnel?: Proxy; profile?: Profile; ready: boolean };
 
 export function sameLocation(a: Scope, b: Scope) {
 	return (
 		a.machine === b.machine && a.project === b.project && a.folder === b.folder && a.conversation === b.conversation
 	);
-}
-
-export async function restrictRemote(context: BrowserContext, remote: RemoteProfile) {
-	try {
-		// Playwright routes may skip redirects. The fixed proxy enforces the destination again at the socket.
-		await context.route("**/*", (route) =>
-			allowed(URL.parse(route.request().url()), remote.origin) ? route.continue() : route.abort("blockedbyclient"),
-		);
-		await context.routeWebSocket("**/*", (socket) => socket.close());
-	} catch (error) {
-		await context.close();
-		throw error;
-	}
 }
 
 // A grant belongs to one location, one live machine connection and one temporary profile. It isn't a tool permission.
@@ -71,34 +57,44 @@ export class RemoteBrowsers {
 			return;
 		}
 		if (command.action === "connect") {
-			if (agent || entry || !reach || command.machine !== machine) throw changed;
-			const origin = remoteOrigin(command.origin);
-			const pending: Grant = { scope, id: randomUUID(), origin: origin.origin, ready: false };
+			const { network } = command;
+			if (
+				agent ||
+				scope.participant ||
+				scope.locked ||
+				scope.grant ||
+				entry ||
+				!reach ||
+				command.machine !== machine ||
+				grant !== machine ||
+				(network !== "follow" && network !== "local")
+			)
+				throw changed;
+			const pending: Grant = { scope, id: randomUUID(), network, ready: false };
 			this.grants.set(conversation, pending);
 			try {
-				const tunnel = await remoteProxy(reach, origin, () => {
+				const tunnel = await remoteProxy(reach, network, () => {
 					void this.drop(pending);
 				});
-				pending.host = tunnel.host;
+				pending.tunnel = tunnel;
 				if (this.grants.get(conversation) !== pending) {
 					tunnel.close();
 					throw changed;
 				}
 				pending.profile = create({
 					proxy: tunnel.proxy,
-					origin: origin.origin,
 					dispose: () => {
 						if (this.grants.get(conversation) === pending) this.grants.delete(conversation);
 						tunnel.close();
 					},
 				});
-				await pending.profile.run(scope, { action: "navigate", url: origin.href });
+				await pending.profile.run(scope, { action: "new" });
 				if (this.grants.get(conversation) !== pending) throw changed;
 				pending.ready = true;
 				return {};
 			} catch {
 				await this.drop(pending);
-				throw new Error("Cannot open the remote origin. Check SSH, Node.js on the host and the service address.");
+				throw new Error("Cannot open the browser. Check the SSH connection and Chromium.");
 			}
 		}
 		if (!entry?.ready || !entry.profile) {
@@ -110,7 +106,7 @@ export class RemoteBrowsers {
 				await control.resume();
 				return {};
 			}
-			throw new Error("The owner must connect to an SSH origin in the browser pane first.");
+			throw new Error("The owner must approve the network in the browser pane first.");
 		}
 		if (!agent && (command.action !== "state" || grant !== undefined) && grant !== entry.id) throw changed;
 		if (command.action === "disconnect") {
@@ -119,20 +115,24 @@ export class RemoteBrowsers {
 		}
 		if (["desktop", "returnToPane", "upload", "download", "saveImage"].includes(command.action))
 			throw new Error("Desktop sign-in and file transfers are unavailable over SSH.");
-		if (
-			(command.action === "navigate" || command.action === "new") &&
-			command.url &&
-			!allowed(URL.parse(command.url), entry.origin)
-		)
-			throw new Error(`Only ${entry.origin} is approved for this SSH browser.`);
-		const current = await reach?.().catch(() => undefined);
-		if (!current || current.connection !== entry.host?.connection || this.grants.get(conversation) !== entry) {
+		if (command.action === "share") throw new Error("Sharing is unavailable over SSH.");
+		if (command.action === "navigate" || command.action === "new") {
+			const url = command.url && URL.parse(command.url);
+			if (command.url && (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password))
+				throw new Error("Use an HTTP or HTTPS address without credentials.");
+		}
+		try {
+			if (!reach || !entry.tunnel) throw changed;
+			await entry.tunnel.check(reach);
+			if (this.grants.get(conversation) !== entry) throw changed;
+		} catch {
 			await this.drop(entry);
 			throw changed;
 		}
 		const reply = await entry.profile.run(scope, command);
 		if (this.grants.get(conversation) !== entry) throw changed;
-		if (reply.state) reply.state.remote = { origin: entry.origin, id: entry.id };
+		if (reply.state)
+			reply.state.remote = { network: entry.network, name: scope.machineName ?? machine, id: entry.id };
 		if (reply.context) reply.context.noSave = true;
 		return reply;
 	}

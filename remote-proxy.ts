@@ -1,68 +1,79 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, request } from "node:http";
-import type { Socket } from "node:net";
+import { connect, type Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { type Connection, openProcess } from "@earendil-works/pi-roam/v1/server";
+import type { Network } from "./protocol.ts";
 
 export type RemoteHost = { connection: Connection; home: string };
+type Reach = () => Promise<RemoteHost>;
 
-export function remoteOrigin(value: string) {
-	const url = URL.parse(value);
-	if (!url || !/^https?:\/\/(localhost|127\.0\.0\.1):[1-9]\d{0,4}\/?$/.test(value))
-		throw new Error("Enter a remote loopback origin such as http://localhost:3000");
-	return url;
-}
-
-export function allowed(url: URL | null, origin: string) {
-	return (
-		!!url &&
-		(url.protocol === "http:" || url.protocol === "https:") &&
-		!url.username &&
-		!url.password &&
-		url.origin === origin
-	);
-}
-
-// One connection per process. No shell, remote listener, file installation or destination from request headers.
+// Pass the hostname, not a locally resolved address. No shell, remote listener or file installation.
 const helper = `
-const socket = require('node:net').connect(Number(process.argv[1]), '127.0.0.1');
-socket.setTimeout(30000, () => socket.destroy());
+const socket = require('node:net').connect(Number(process.argv[2]), process.argv[1]);
 socket.on('error', () => { process.exitCode = 1; });
 socket.on('close', () => process.stdin.destroy());
 process.stdin.pipe(socket).pipe(process.stdout);
 `;
 
-function tunnel(
-	{ connection, home }: RemoteHost,
-	port: string,
-	lost: () => void,
-	authorizeWrite?: () => Promise<void>,
-) {
-	const program = openProcess(connection, {
-		cwd: home,
-		argv: ["node", "-e", helper, port],
-		onStdout: (bytes) => {
-			// pi-env's stdout callback has no pause. Never buffer an unlimited response behind a slow client.
-			if (pipe.readableLength > 4 * 1024 * 1024) pipe.destroy();
-			else if (!pipe.destroyed) pipe.push(bytes);
-		},
-	});
+function tunnel(remote: RemoteHost | undefined, url: URL, authorize: () => Promise<void>, lost: () => void) {
+	const host = url.hostname.replace(/^\[|\]$/g, "");
+	const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+	function receive(bytes: Uint8Array) {
+		// pi-env's stdout callback has no pause. Never buffer an unlimited response behind a slow client.
+		if (pipe.readableLength > 4 * 1024 * 1024) pipe.destroy(new Error("Browser response buffer full"));
+		else if (!pipe.destroyed) pipe.push(bytes);
+	}
+	async function open() {
+		if (remote) {
+			const child = await openProcess(remote.connection, {
+				cwd: remote.home,
+				argv: ["node", "-e", helper, "--", host, String(port)],
+				onStdout: receive,
+			});
+			void child.exited.then(
+				(code) => {
+					if (code === 0) pipe.push(null);
+					else pipe.destroy(new Error("Remote connection failed"));
+				},
+				() => {
+					// Closing the client deliberately kills the process, which rejects exited too.
+					if (!pipe.destroyed) unavailable();
+				},
+			);
+			return child;
+		}
+		// Local is also an SSH grant. Use the same authenticated proxy and revocation path.
+		await authorize();
+		const socket = connect({ host, port });
+		socket.on("data", receive);
+		socket.on("end", () => pipe.push(null));
+		socket.on("error", (error) => pipe.destroy(error));
+		return {
+			write: (chunk: Buffer) => socket.write(chunk),
+			closeStdin: () => socket.end(),
+			close: () => socket.destroy(),
+		};
+	}
+	function unavailable() {
+		pipe.destroy(new Error("Browser network unavailable"));
+		lost();
+	}
 	const pipe = new Duplex({
 		read() {},
 		write(chunk, _encoding, done) {
+			// A single CONNECT can carry many requests, including WebSocket traffic.
 			void program
 				.then(async (child) => {
-					// CONNECT carries opaque, possibly multiplexed requests. Check every
-					// outbound write, including redirects on an already-open TLS connection.
-					if (authorizeWrite) await authorizeWrite();
+					await authorize();
 					if (!pipe.destroyed) child.write(chunk);
 				})
 				.then(
 					() => done(),
 					(error) => {
 						done(error);
-						if (authorizeWrite) lost();
+						lost();
 					},
 				);
 		},
@@ -80,24 +91,8 @@ function tunnel(
 			done(error);
 		},
 	});
-	function unavailable() {
-		pipe.destroy(new Error("Remote helper unavailable"));
-		lost();
-	}
-	void program.then(
-		(child) =>
-			child.exited.then(
-				(code) => {
-					if (code === 0) pipe.push(null);
-					else pipe.destroy(new Error("Remote connection failed"));
-				},
-				() => {
-					// Closing the client deliberately kills the process, which rejects exited too.
-					if (!pipe.destroyed) unavailable();
-				},
-			),
-		unavailable,
-	);
+	const program = open();
+	void program.catch(unavailable);
 	return pipe;
 }
 
@@ -120,19 +115,24 @@ function headers(input: IncomingHttpHeaders) {
 	return output;
 }
 
-/** Proxy only a single approved HTTP origin or a single HTTPS CONNECT authority. */
-export async function remoteProxy(reach: () => Promise<RemoteHost>, origin: URL, lost: () => void) {
+export async function remoteProxy(reach: Reach, network: Network, lost: () => void) {
 	const host = await reach();
 	const { connection } = host;
 	const [session, info] = await Promise.all([connection.session(), connection.info()]);
 	let closed = false;
 	// openProcess calls info() then request() without a session. Either can normally reconnect.
 	// Use the approved hello and pin the actual dispatch, not just a preflight check.
-	async function authorize() {
-		const current = await reach();
-		if (closed || current.connection !== connection || current.home !== host.home)
+	async function check(resolve: Reach) {
+		const current = await resolve();
+		if (
+			current.connection !== connection ||
+			current.home !== host.home ||
+			(await connection.session()) !== session ||
+			closed
+		)
 			throw new Error("Remote authorization expired");
 	}
+	const authorize = () => check(reach);
 	const dispatch: Connection["request"] = async (op, json, options) => {
 		if (op === "process") await authorize();
 		return connection.request(op, json, { ...options, session });
@@ -144,12 +144,16 @@ export async function remoteProxy(reach: () => Promise<RemoteHost>, origin: URL,
 			throw new Error("Unsupported remote operation");
 		},
 	});
-	const approved = { connection: pinned, home: host.home };
+	const remote = network === "local" ? undefined : { connection: pinned, home: host.home };
 	const username = "browser";
 	const password = randomBytes(32).toString("hex");
 	const expected = `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
 	const challenge = { "Proxy-Authenticate": 'Basic realm="Browser"' };
-	const port = origin.port || (origin.protocol === "https:" ? "443" : "80");
+	function revoke() {
+		if (closed) return;
+		close();
+		lost();
+	}
 	function authorized(req: IncomingMessage) {
 		return req.headers["proxy-authorization"] === expected;
 	}
@@ -159,8 +163,10 @@ export async function remoteProxy(reach: () => Promise<RemoteHost>, origin: URL,
 		if (
 			!url ||
 			url.protocol !== "http:" ||
-			!allowed(url, origin.origin) ||
-			req.headers.host !== origin.host ||
+			url.username ||
+			url.password ||
+			url.port === "0" ||
+			req.headers.host !== url.host ||
 			req.headers.upgrade
 		)
 			return res.writeHead(403).end();
@@ -168,12 +174,11 @@ export async function remoteProxy(reach: () => Promise<RemoteHost>, origin: URL,
 			{
 				method: req.method,
 				path: url.pathname + url.search,
-				headers: { ...headers(req.headers), host: origin.host, connection: "close" },
-				createConnection: () => tunnel(approved, port, lost),
+				headers: { ...headers(req.headers), host: url.host, connection: "close" },
+				createConnection: () => tunnel(remote, url, authorize, revoke),
 			},
 			(reply) => {
-				const location = reply.headers.location;
-				if (reply.statusCode === 407 || (location && !allowed(URL.parse(location, url), origin.origin))) {
+				if (reply.statusCode === 407) {
 					reply.destroy();
 					res.writeHead(403).end();
 					return;
@@ -191,9 +196,12 @@ export async function remoteProxy(reach: () => Promise<RemoteHost>, origin: URL,
 			return socket.end(
 				'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="Browser"\r\nConnection: close\r\n\r\n',
 			);
-		if (origin.protocol !== "https:" || req.url !== `${origin.hostname}:${port}`)
+		// Chromium uses CONNECT for HTTPS and both kinds of WebSocket.
+		const url = URL.parse(`https://${req.url}`);
+		if (!url || url.port === "0" || req.url !== `${url.hostname}:${url.port || 443}` || req.headers.host !== req.url)
 			return socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-		const pipe = tunnel(approved, port, lost, authorize);
+		req.socket.setTimeout(0);
+		const pipe = tunnel(remote, url, authorize, revoke);
 		socket.on("close", () => pipe.destroy());
 		pipe.on("error", () => socket.destroy());
 		socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -212,13 +220,26 @@ export async function remoteProxy(reach: () => Promise<RemoteHost>, origin: URL,
 	await once(server, "listening");
 	const address = server.address();
 	if (!address || typeof address === "string") throw new Error("Remote proxy failed to bind");
+	// Even a receive-only connection in a hidden pane must expire when access is revoked.
+	async function verify() {
+		try {
+			await authorize();
+			if (!closed) timer = setTimeout(verify, 5000).unref();
+		} catch {
+			revoke();
+		}
+	}
+	let timer = setTimeout(verify, 5000).unref();
+	function close() {
+		if (closed) return;
+		closed = true;
+		clearTimeout(timer);
+		server.close();
+		for (const socket of sockets) socket.destroy();
+	}
 	return {
-		host,
+		check,
 		proxy: { server: `http://127.0.0.1:${address.port}`, username, password, bypass: "<-loopback>" },
-		close() {
-			closed = true;
-			server.close();
-			for (const socket of sockets) socket.destroy();
-		},
+		close,
 	};
 }

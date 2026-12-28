@@ -6,7 +6,7 @@
 
 - Stream private browser pixels as optional adaptive H.264 video over an owner-configured MoQ connection.
 - Opt into one trusted local MV3 action for the owner, with a private interactive popup and mandatory project-wide pause.
-- Browse one owner-approved SSH loopback service in a temporary local Chromium profile.
+- Choose Follow session or Local in owner-only SSH sessions. Browse multiple sites, private services and WebSocket apps in a temporary Chromium profile on the Pi server.
 - Explicitly share project sign-ins with a session without exposing existing private tabs.
 - Ordered participant input, recent activity and owner-controlled viewport sizing in shared sessions.
 - Owner-managed session sharing with temporary isolated profiles for participants, separate from project sign-ins.

@@ -25,7 +25,7 @@ Open a session with a working folder on **This device**, then choose **+ → Bro
 
 > Open http://localhost:3000, try signing up with a test account, and check the console for errors.
 
-Pi's browser tools open the pane without moving focus out of chat. You can also enter an HTTP(S) URL yourself. With a local working folder, `localhost` means the machine running Pi Roam.
+Pi's browser tools open the pane without moving focus out of chat. You can also enter an HTTP(S) URL yourself. With a local working folder, `localhost` means the machine running Pi Roam. In SSH sessions, [choose the browser network](#choose-the-browser-network) first.
 
 - **Take control.** Click **Take over** or interact with the page. Pi's browser tools pause across the project until you click **Resume**. Closing the pane or sending feedback does not resume control.
 - **Work alongside Pi.** Switch **Auto takeover** to **Collaborative** to let Pi continue as you interact in this conversation. Use **Pause Pi** before entering anything private. Changing modes never resumes Pi. The mode resets when the browser closes.
@@ -90,17 +90,18 @@ Drag the divider to change the page's actual viewport. Click the dimensions for 
 
 <img src="docs/browser.png" width="800" alt="The Mobile preset shows a 390 by 844 CSS pixel viewport beside the agent's layout review.">
 
-### Reach a remote app
+### Choose the browser network
 
-With a folder on **This device**, open a URL reachable from the Pi Roam server, or forward a port to that server.
+Chromium always runs on the Pi Roam server. **Follow session** uses the session machine’s network. For folders on **This device**, that’s the server itself. For an **SSH host**, only the owner can approve access, in an owner-only session.
 
-With a folder on a **Pi Roam SSH host**, use an owner-only session. The host needs Pi Roam's remote process support and `node` on its PATH. Chromium still runs on the Pi Roam server, in a temporary profile without project sign-ins.
+1. Open **+ → Browser**. Stop any previous local sharing and check the SSH host name.
+2. Under **Network**, keep **Follow session** to use the SSH host’s DNS, localhost, LAN and outbound connection, or choose **Local** to use the Pi server’s network instead. Pages and, after you resume, Pi can reach web services on **the entire selected network**, including private services.
+3. Choose **Allow and connect**. A blank tab opens with Pi paused. Enter a URL such as `http://localhost:3000` and check the network shown above the tabs before choosing **Resume**.
+4. **Disconnect** closes the tabs and discards the temporary profile. It does not resume Pi. Choose **Resume Pi** if needed, or approve a new network to start fresh. The browser never switches networks on failure. Reconnect after an idle timeout, location change or lost SSH connection.
 
-1. Choose **+ → Browser** and check the displayed SSH host. Stop any previous local sharing first.
-2. Enter one origin, for example `http://localhost:3000`, then **Connect**. Use HTTP or HTTPS, `localhost` or `127.0.0.1`, and an explicit port. The service must listen on the host's IPv4 loopback address. HTTPS requires a trusted certificate.
-3. Check the page and choose **Resume** to let Pi use it. **Disconnect** closes those tabs and discards the temporary profile. It does not resume Pi. If needed, choose **Resume Pi** on the connection screen.
+For **Follow session** over SSH, the host needs Pi Roam’s remote process support and `node` on its PATH. No remote Chromium or listening port is needed. The web proxy supports multiple HTTP and HTTPS origins, redirects, and WebSockets (WS/WSS) for hot reload. Chromium enforces certificate trust on the Pi server and normal web restrictions such as CORS. This is not a VPN: don’t rely on it for arbitrary protocols, UDP or WebRTC.
 
-This is for single-origin apps. Cross-origin assets, WebSockets (including some hot reload clients), service workers, browser file transfers and desktop sign-in aren't supported. Annotations still send screenshots to the conversation. Reconnect after an idle timeout, location change or lost connection.
+Both SSH choices require a live SSH connection and use a temporary profile without project sign-ins. Sharing, browser file transfers, desktop sign-in, extension actions and service workers are unavailable. Annotations still send screenshots to the conversation.
 
 ## Before you sign in
 
@@ -112,7 +113,7 @@ This is for single-origin apps. Cross-origin assets, WebSockets (including some 
 
 Only persistent site data carries over reliably. Some providers, including [Google](https://support.google.com/accounts/answer/7675428?hl=en), may still reject sign-in. Your regular browser’s session is separate.
 
-**Use test accounts.** Conversations have separate tabs but share a project's sign-ins and site storage. The conversation picker switches between the main agent and its subagents. A session without a project has its own profile. After 30 minutes without interaction the background browser closes, discarding tabs but keeping site data in `rolandkakonyi.browser/` under Pi's data directory.
+**Use test accounts.** Conversations using the project profile have separate tabs but share sign-ins and site storage. The conversation picker switches between the main agent and its subagents. A session without a project has its own profile. After 30 minutes without interaction the background browser closes, discarding tabs but keeping site data in `rolandkakonyi.browser/` under Pi's data directory.
 
 If Chromium crashes, open a new tab to restart it with the same profile. Previous tabs are not restored.
 
