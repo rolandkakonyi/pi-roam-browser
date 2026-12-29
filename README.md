@@ -28,7 +28,7 @@ Open an owner-only session with a working folder on **This device**, then choose
 Pi's browser tools open the pane without moving focus out of chat. You can also enter an HTTP(S) URL yourself. `localhost` means the machine running Pi Roam.
 
 - **Take control.** Click **Take over** or interact with the page. Pi's browser tools pause across the project until you click **Resume**. Closing the pane or sending feedback does not resume control.
-- **Give feedback.** Select **Annotate**, click an element or drag over a region, and save a comment. Edit or remove numbered comments before **Send to Pi**. Send drafts before closing the pane or switching conversations.
+- **Give feedback.** Select **Annotate**, click an element or drag over a region, and save a comment. Edit or remove numbered comments before **Send to Pi**. Return to the same conversation on this device to continue a draft after switching panes or refreshing.
 - **Inspect the page.** Open **Developer tools** for console messages, errors, network summaries or element inspection. Refresh to see new entries. Network summaries include URLs, not response bodies.
 - **Transfer files.** Enter a Playwright selector and a project-relative path. Upload a regular file or save a download to a new file in an existing directory inside the working folder.
 
@@ -43,6 +43,8 @@ Drag the divider to change the page's actual viewport. Click the dimensions for 
 **Use test accounts.** Conversations have separate tabs but share a project's sign-ins and site storage. The conversation picker switches between the main agent and its subagents. A session without a project has its own profile. After 30 minutes without interaction Chromium closes, discarding tabs but keeping site data in `rolandkakonyi.browser/` under Pi's data directory.
 
 If Chromium crashes, open a new tab to restart it with the same profile. Previous tabs are not restored.
+
+**Drafts stay on this device.** Pi Roam keeps your comments, edits, optional message, page details and full screenshots in browser storage for your user and conversation. They aren't synced between windows or devices. Cancel removes a new selection or reverts an edit. Delete a comment to remove its screenshot. A successful send clears the draft; a failed send keeps it. If storage is unavailable or full, keep this page open. Clearing site data can lose drafts; the browser may evict screenshots before text.
 
 **Check the whole screen before sending.** Each comment includes a full viewport JPEG, the URL, coordinates and available DOM and style details. Previously sent messages can be seen if you share the session later.
 

@@ -182,8 +182,16 @@ it("opens an agent-controlled browser beside chat, suspends control and stages p
 		await page.getByRole("button", { name: "Annotate" }).click();
 		await screen.click();
 		const comment = "Improve the hero contrast";
-		await page.getByRole("textbox", { name: "Comment", exact: true }).fill(comment);
+		const editor = page.getByRole("textbox", { name: "Comment", exact: true });
+		await editor.fill(comment);
+		await page.reload();
+		await page.getByRole("button", { name: "Annotate" }).waitFor();
+		assert.equal(await editor.inputValue(), comment);
 		await page.getByRole("button", { name: "Save comment" }).click();
+		const message = page.getByRole("textbox", { name: "Message to Pi", exact: true });
+		await message.fill("Review this change");
+		await page.reload();
+		assert.equal(await message.inputValue(), "Review this change");
 		const transcript = page.getByRole("region", { name: "Conversation" });
 		assert.equal(await transcript.getByText(comment).count(), 0);
 		await page.getByRole("button", { name: "Send to Pi" }).click();
@@ -196,8 +204,9 @@ it("opens an agent-controlled browser beside chat, suspends control and stages p
 		await page.getByRole("button", { name: "Fit pane" }).click();
 		await responsive.click();
 		await waitForFit(page);
-		assert.deepEqual(server.errors, []);
-		assert.deepEqual(server.pageErrors, []);
+		await page.goto("about:blank");
+		assert.equal(server.errors.length, 0);
+		assert.equal(server.pageErrors.length, 0);
 	} finally {
 		await server.close(context);
 	}

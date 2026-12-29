@@ -121,7 +121,7 @@ function Connected({ session, conversation }: { session: SessionId; conversation
 	return (
 		<>
 			{Attacher && <Attacher where={where} report={setUpload} />}
-			<BrowserPane run={run} send={send} />
+			<BrowserPane part={`${session}:${conversation}`} run={run} send={send} />
 		</>
 	);
 }

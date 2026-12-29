@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Keep unsent annotations, including screenshots and the current edit, across pane remounts and page reloads on the same device.
 - Opening a new tab restarts Chromium after a crash instead of repeatedly failing until the project times out.
 
 ## [0.1.1]
