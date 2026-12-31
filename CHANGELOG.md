@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- HTTP authentication: credentials in a navigation URL (`https://user:pass@host/`) answer that origin's challenge instead of failing with `ERR_INVALID_AUTH_CREDENTIALS`. They are removed from the visible URL and are not sent to hosts the origin redirects to.
+
 ### Fixed
 
 - Opening a new tab restarts Chromium after a crash instead of repeatedly failing until the project times out.

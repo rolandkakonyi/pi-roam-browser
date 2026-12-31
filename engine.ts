@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { BrowserContext, CDPSession, chromium, Page } from "playwright";
-import { diagnostics, pageAction } from "./browser-page.ts";
+import { answerChallenges, type Credentials, diagnostics, pageAction, takeCredentials } from "./browser-page.ts";
 import type { BrowserState, Command, Point, Reply, Scope, Viewport } from "./protocol.ts";
 
 // Before a pane connects, agent-only tabs still need a deterministic viewport.
@@ -19,10 +19,13 @@ class Tab {
 	revision = 0;
 	fitPane = true;
 	scroll?: Point;
+	readonly ready: Promise<void>;
 
-	constructor(page: Page, paused: () => boolean) {
+	constructor(page: Page, paused: () => boolean, credentials: Credentials) {
 		this.page = page;
 		this.logs = diagnostics(page, paused);
+		// A popup may close before this finishes.
+		this.ready = answerChallenges(page, credentials).catch(() => {});
 	}
 
 	async resize({ width, height }: Viewport) {
@@ -88,6 +91,7 @@ class Project {
 	private closing?: Promise<void>;
 	private expired = false;
 	private access = new AbortController();
+	private credentials: Credentials = new Map();
 	private launch: () => Promise<BrowserContext>;
 	private idleMs: number;
 
@@ -122,7 +126,7 @@ class Project {
 	}
 
 	private track(group: Group, page: Page) {
-		const tab = new Tab(page, () => this.access.signal.aborted);
+		const tab = new Tab(page, () => this.access.signal.aborted, this.credentials);
 		group.tabs.push(tab);
 		group.active = tab;
 		page.on("popup", (popup) => this.track(group, popup));
@@ -131,6 +135,7 @@ class Project {
 			group.tabs.splice(group.tabs.indexOf(tab), 1);
 			if (group.active === tab) group.active = group.tabs.at(-1);
 		});
+		return tab;
 	}
 
 	private launchContext() {
@@ -158,7 +163,7 @@ class Project {
 		const context = await this.context;
 		const blank = this.blank;
 		this.blank = undefined;
-		this.track(group, blank ?? (await context.newPage()));
+		await this.track(group, blank ?? (await context.newPage())).ready;
 	}
 
 	private async state(group: Group, since?: number, watch = false): Promise<BrowserState> {
@@ -264,6 +269,13 @@ class Project {
 			tab.fitPane = false;
 			return { result: tab.page.viewportSize() };
 		}
+		if ((command.action === "new" || command.action === "navigate") && command.url)
+			return pageAction(
+				tab.page,
+				{ ...command, url: takeCredentials(command.url, this.credentials) },
+				folder,
+				signal,
+			);
 		return pageAction(tab.page, command, folder, signal);
 	}
 }

@@ -5,6 +5,50 @@ import { pipeline } from "node:stream/promises";
 import type { Page, Request } from "playwright";
 import type { Command, Panel, Point, Region, Reply } from "./protocol.ts";
 
+export type Credentials = Map<string, { username: string; password: string }>;
+
+function decode(value: string) {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		return value;
+	}
+}
+
+/** Move user:pass out of a URL and keep it until its origin asks. */
+export function takeCredentials(value: string, credentials: Credentials) {
+	const url = new URL(value);
+	if (!url.username && !url.password) return value;
+	credentials.set(url.origin, { username: decode(url.username), password: decode(url.password) });
+	url.username = "";
+	url.password = "";
+	return url.href;
+}
+
+// Answer the challenge itself rather than adding an Authorization header to requests: an added
+// header follows redirects to other hosts, while Chromium only sends an answer to the origin that
+// asked. It also remembers accepted answers, so only documents need watching.
+export async function answerChallenges(page: Page, credentials: Credentials) {
+	const session = await page.context().newCDPSession(page);
+	session.on("Fetch.requestPaused", ({ requestId }) => {
+		void session.send("Fetch.continueRequest", { requestId }).catch(() => {});
+	});
+	session.on("Fetch.authRequired", ({ requestId, authChallenge: { origin } }) => {
+		const known = credentials.get(origin);
+		credentials.delete(origin); // Wrong credentials fail the second time.
+		void session
+			.send("Fetch.continueWithAuth", {
+				requestId,
+				authChallengeResponse: known ? { response: "ProvideCredentials", ...known } : { response: "Default" },
+			})
+			.catch(() => {});
+	});
+	await session.send("Fetch.enable", {
+		handleAuthRequests: true,
+		patterns: [{ urlPattern: "*", resourceType: "Document" }],
+	});
+}
+
 // Track requests from their start, not just their response: a request made during
 // takeover can complete after the agent has been allowed back in.
 export function diagnostics(page: Page, paused: () => boolean) {
