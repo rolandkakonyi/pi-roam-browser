@@ -120,6 +120,43 @@ test("Chromium renders revisioned JPEG frames, accepts input and captures matchi
 	assert.deepEqual((await human({ action: "annotate", ...region })).annotation!.region, region);
 });
 
+test("JavaScript dialogs demand attention, surface in state and are answered by accept or dismiss", async (t) => {
+	const { url, run, state, evaluate } = await fixture(t);
+	await run({ action: "navigate", url });
+	const primed = await state();
+	assert.match(primed.tabs[0].title, /Browser test/);
+	await assert.rejects(run({ action: "dialog", accept: true }), /No dialog/);
+
+	// An action that pops a confirm() must report the open dialog at once instead of hanging until
+	// it times out; the dialog then surfaces in state without blocking polls, and the cached title
+	// keeps reporting while the page's JavaScript is paused.
+	await assert.rejects(
+		run({ action: "evaluate", script: "confirm('Proceed?')" }),
+		/confirm dialog is waiting: "Proceed\?"/,
+	);
+	const open = await until(state, (s) => s.dialog?.type === "confirm");
+	assert.equal(open.dialog!.message, "Proceed?");
+	assert.match(open.tabs[0].title, /Browser test/);
+	// Further page actions keep reporting the open dialog until it is answered.
+	await assert.rejects(run({ action: "read" }), /dialog is waiting/);
+	await run({ action: "dialog", accept: true });
+	assert.equal((await state()).dialog, undefined);
+
+	// A prompt() carries a default value; dismissing yields null, accepting yields the supplied text.
+	await assert.rejects(
+		run({ action: "evaluate", script: "window.p = prompt('Name?', 'default')" }),
+		/prompt dialog is waiting/,
+	);
+	const prompt = await until(state, (s) => s.dialog?.type === "prompt");
+	assert.equal(prompt.dialog!.defaultValue, "default");
+	await run({ action: "dialog", accept: false });
+	assert.equal(await evaluate("window.p"), null);
+	await assert.rejects(run({ action: "evaluate", script: "window.q = prompt('Name?')" }), /prompt dialog is waiting/);
+	await until(state, (s) => s.dialog?.type === "prompt" && s.dialog.defaultValue === undefined);
+	await run({ action: "dialog", accept: true, text: "typed" });
+	assert.equal(await evaluate("window.q"), "typed");
+});
+
 test("project authentication persists, tabs are conversation-scoped and other profiles stay isolated", async (t) => {
 	const { url, engine, state, run, evaluate } = await fixture(t);
 	await run({ action: "new", url });

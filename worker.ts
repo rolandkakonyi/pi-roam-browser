@@ -47,6 +47,8 @@ const descriptions: Record<Tool, string> = {
 	scroll: "Scroll by pixel deltas (positive down/right), optionally over a viewport point.",
 	evaluate:
 		"Evaluate a JavaScript expression in the active page, awaiting promises. Return JSON-serializable data; use an async IIFE for multiple statements.",
+	dialog:
+		"Answer the JavaScript dialog open on the active tab (see dialog in tabs/state): accept it (with optional prompt text) or dismiss it.",
 	diagnostics: "Read recent console messages, errors or network requests for the active tab.",
 	inspect: "Inspect the element at a viewport point: selector, attributes, bounds and computed styles.",
 	upload: "Set a file input by Playwright selector to an existing project-relative file.",

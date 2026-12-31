@@ -116,6 +116,49 @@ function Navigation({ state, act }: { state: BrowserState; act: Action }) {
 	);
 }
 
+const dialogTitles = {
+	alert: "The page says",
+	confirm: "The page asks",
+	prompt: "The page asks",
+	beforeunload: "Leave this page?",
+};
+function Dialog({ dialog, act }: { dialog: NonNullable<BrowserState["dialog"]>; act: Action }) {
+	const leaving = dialog.type === "beforeunload";
+	return (
+		<form
+			className={styles.dialog}
+			role="alertdialog"
+			aria-label="Page dialog"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (dialog.type === "prompt")
+					act({
+						action: "dialog",
+						accept: true,
+						text: String(new window.FormData(event.currentTarget).get("text") ?? ""),
+					});
+				else act({ action: "dialog", accept: true });
+			}}
+		>
+			<p>{dialogTitles[dialog.type]}</p>
+			{dialog.message && <p className={styles.message}>{dialog.message}</p>}
+			{dialog.type === "prompt" && (
+				<input name="text" aria-label="Prompt response" defaultValue={dialog.defaultValue ?? ""} />
+			)}
+			<div className={styles.row}>
+				{dialog.type !== "alert" && (
+					<button type="button" onClick={() => act({ action: "dialog", accept: false })}>
+						{leaving ? "Stay" : "Cancel"}
+					</button>
+				)}
+				<button type="submit" className={styles.primary}>
+					{leaving ? "Leave" : "OK"}
+				</button>
+			</div>
+		</form>
+	);
+}
+
 const presets = { Desktop: [1280, 800], Tablet: [768, 1024], Mobile: [390, 844] };
 function Responsive({ state, act }: { state: BrowserState; act: Action }) {
 	const { width, height } = state.viewport;
@@ -293,6 +336,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 			) : (
 				<>
 					<Navigation key={`nav-${state.active}`} state={state} act={act} />
+					{state.dialog && <Dialog key={state.dialog.message} dialog={state.dialog} act={act} />}
 					<div className={styles.row}>
 						<button
 							type="button"

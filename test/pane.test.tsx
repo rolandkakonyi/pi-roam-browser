@@ -151,6 +151,43 @@ it("stages, edits and removes notes, then sends one batch with the selected regi
 	);
 });
 
+it("surfaces an open dialog and answers it by accept, dismiss or typed prompt text", async () => {
+	const { state, commands } = await render();
+	const lastDialog = () => commands.filter((c) => c.action === "dialog").at(-1);
+	// Compare to a boolean: handing assert a live DOM node makes each failed retry print the whole page (25 GB).
+	const gone = () => waitFor(() => assert.ok(page.screen.queryByRole("alertdialog") === null));
+
+	// A confirm offers OK and Cancel; OK accepts.
+	state.dialog = { type: "confirm", message: "Proceed?" };
+	await page.screen.findByRole("alertdialog", { name: "Page dialog" });
+	await page.screen.findByText("Proceed?");
+	await click("OK");
+	assert.deepEqual(lastDialog(), { action: "dialog", accept: true });
+	state.dialog = undefined;
+	await gone();
+
+	// An alert offers only OK, no way to cancel.
+	state.dialog = { type: "alert", message: "Saved" };
+	await page.screen.findByText("Saved");
+	assert.equal(page.screen.queryByRole("button", { name: "Cancel" }), null);
+	await click("OK");
+	assert.deepEqual(lastDialog(), { action: "dialog", accept: true });
+	state.dialog = undefined;
+	await gone();
+
+	// A prompt returns typed text on OK and null (dismiss) on Cancel.
+	state.dialog = { type: "prompt", message: "Name?" };
+	await page.user.type(await page.screen.findByLabelText("Prompt response"), "Ada");
+	await click("OK");
+	assert.deepEqual(lastDialog(), { action: "dialog", accept: true, text: "Ada" });
+	state.dialog = undefined;
+	await gone();
+	state.dialog = { type: "prompt", message: "Name?" };
+	await page.screen.findByLabelText("Prompt response");
+	await click("Cancel");
+	assert.deepEqual(lastDialog(), { action: "dialog", accept: false });
+});
+
 it("navigates local sites, rotates a mobile viewport and inspects without clicking", async () => {
 	const { commands, select } = await render();
 	const address = page.screen.getByLabelText("Address");

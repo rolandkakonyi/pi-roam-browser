@@ -11,7 +11,13 @@ import { Installer } from "./installer.ts";
 import { messages } from "./messages.ts";
 import { browserPlugin } from "./plugin.ts";
 
-const switches = browserPlugin.thingValue(BrowserToolsKind, "switches", switchesValue(BROWSER_SWITCHES));
+// Adding a switch (the dialog tool) widens the stored value's schema, so bump its version. Older
+// values are a subset of the switch names and stay valid, so the migration is the identity.
+const switches = browserPlugin.thingValue(BrowserToolsKind, "switches", {
+	...switchesValue(BROWSER_SWITCHES),
+	version: 2,
+	migrate: (old) => old as string[],
+});
 const present = allow({});
 const absent = deny("Browser: access denied", messages.message("denied"));
 

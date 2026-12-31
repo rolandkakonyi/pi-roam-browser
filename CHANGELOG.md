@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- JavaScript dialogs (`alert`, `confirm`, `prompt`, `beforeunload`) are surfaced instead of silently dismissed. An open dialog appears in the browser state and the pane shows it with Accept/Dismiss controls (and a text box for prompts); a new `dialog` tool lets an agent answer it too. A page action that pops a dialog reports it at once rather than hanging until it times out, so an agent or human knows to answer it.
+
 ### Fixed
 
 - Opening a new tab restarts Chromium after a crash instead of repeatedly failing until the project times out.

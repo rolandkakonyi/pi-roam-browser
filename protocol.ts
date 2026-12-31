@@ -1,4 +1,4 @@
-import { int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import { bool, int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 
 export type Scope = { project: string; conversation: string; folder: string; agent: boolean };
 export type Point = { x: number; y: number };
@@ -45,6 +45,7 @@ export const parameters = {
 	mouse: { event: oneOf("down", "up", "move", "click"), ...position, button: opt(oneOf("left", "middle", "right")) },
 	scroll: { dx: num(), dy: num(), x: opt(num()), y: opt(num()) },
 	evaluate: { script: str({ max: 1_000_000 }) },
+	dialog: { accept: bool(), text: opt(str({ max: 16384 })) },
 	diagnostics: { panel },
 	inspect: position,
 	upload: file,
@@ -68,6 +69,7 @@ export const Command = union([
 	obj({ action: lit("mouse"), ...parameters.mouse }),
 	obj({ action: lit("scroll"), ...parameters.scroll }),
 	obj({ action: lit("evaluate"), ...parameters.evaluate }),
+	obj({ action: lit("dialog"), ...parameters.dialog }),
 	obj({ action: lit("diagnostics"), ...parameters.diagnostics }),
 	obj({ action: lit("inspect"), ...parameters.inspect }),
 	obj({ action: lit("upload"), ...parameters.upload }),
@@ -83,6 +85,8 @@ export type BrowserState = {
 	control: "agent" | "human" | "idle";
 	revision: number;
 	frame?: string;
+	// A JavaScript dialog is open on the active tab and blocks the page until accepted or dismissed.
+	dialog?: { type: "alert" | "confirm" | "prompt" | "beforeunload"; message: string; defaultValue?: string };
 };
 export type Reply = {
 	state?: BrowserState;

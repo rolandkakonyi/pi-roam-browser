@@ -190,6 +190,29 @@
 	max-height: 40%;
 	border-block: 1px solid var(--line);
 }
+.dialog {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px;
+	background: color-mix(in srgb, var(--accent) 12%, var(--fill));
+	border-block-end: 1px solid var(--line);
+	border-inline-start: 3px solid var(--accent);
+}
+.dialog p {
+	margin: 0;
+	color: var(--muted);
+}
+.dialog .message {
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+.dialog .row {
+	padding: 0;
+	justify-content: flex-end;
+}
 .panel p,
 .panel pre {
 	margin: 8px;

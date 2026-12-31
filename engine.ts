@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { BrowserContext, CDPSession, chromium, Page } from "playwright";
+import type { BrowserContext, CDPSession, chromium, Dialog, Page } from "playwright";
 import { diagnostics, pageAction } from "./browser-page.ts";
 import type { BrowserState, Command, Point, Reply, Scope, Viewport } from "./protocol.ts";
 
@@ -19,10 +19,57 @@ class Tab {
 	revision = 0;
 	fitPane = true;
 	scroll?: Point;
+	// A pending JavaScript dialog (alert/confirm/prompt/beforeunload). While one is open it blocks the
+	// page; Playwright only auto-dismisses dialogs when no listener is registered, so holding the
+	// dialog here keeps it open until a human or agent answers it.
+	dialog?: Dialog;
+	// Last title read successfully. An open dialog blocks the page's JS, so page.title() would
+	// hang while one is showing; fall back to this cached value until the dialog is answered.
+	title = "";
+	private dialogWaiters = new Set<() => void>();
 
 	constructor(page: Page, paused: () => boolean) {
 		this.page = page;
 		this.logs = diagnostics(page, paused);
+		page.on("dialog", (dialog) => {
+			this.dialog = dialog;
+			const waiters = [...this.dialogWaiters];
+			this.dialogWaiters.clear();
+			for (const notify of waiters) notify();
+		});
+	}
+
+	// Resolve as soon as a dialog is open on this tab (immediately if one already is), so a page
+	// action that triggers one can report it at once instead of hanging until it times out.
+	whenDialogOpens(signal: AbortSignal): Promise<void> {
+		if (this.dialog) return Promise.resolve();
+		return new Promise((resolve, reject) => {
+			if (signal.aborted) return reject(signal.reason);
+			const notify = () => {
+				signal.removeEventListener("abort", onAbort);
+				resolve();
+			};
+			const onAbort = () => {
+				this.dialogWaiters.delete(notify);
+				reject(signal.reason);
+			};
+			this.dialogWaiters.add(notify);
+			signal.addEventListener("abort", onAbort, { once: true });
+		});
+	}
+
+	async currentTitle() {
+		if (this.dialog) return this.title;
+		this.title = await this.page.title().catch(() => this.title);
+		return this.title;
+	}
+
+	async answerDialog(accept: boolean, text?: string) {
+		const dialog = this.dialog;
+		if (!dialog) throw new Error("No dialog is open on this tab");
+		this.dialog = undefined;
+		if (accept) await dialog.accept(text);
+		else await dialog.dismiss();
 	}
 
 	async resize({ width, height }: Viewport) {
@@ -167,7 +214,7 @@ class Project {
 		const tabs = await Promise.all(
 			group.tabs.map(async (tab) => ({
 				id: tab.id,
-				title: await tab.page.title().catch(() => ""),
+				title: await tab.currentTitle(),
 				url: tab.page.url(),
 			})),
 		);
@@ -180,6 +227,13 @@ class Project {
 			revision: active?.revision ?? 0,
 			scroll: active?.scroll,
 			frame: watch && active?.revision !== since ? active?.frame : undefined,
+			dialog: active?.dialog
+				? {
+						type: active.dialog.type() as "alert" | "confirm" | "prompt" | "beforeunload",
+						message: active.dialog.message(),
+						defaultValue: active.dialog.defaultValue() || undefined,
+					}
+				: undefined,
 		};
 	}
 
@@ -254,6 +308,10 @@ class Project {
 		}
 		const tab = group.active;
 		if (!tab) throw new Error("Open a new browser tab first");
+		if (command.action === "dialog") {
+			await tab.answerDialog(command.accept, command.text);
+			return { result: await this.state(group) };
+		}
 		if (command.action === "diagnostics") return { result: tab.logs.read(command.panel) };
 		if (command.action === "fit") {
 			tab.fitPane = true;
@@ -264,7 +322,29 @@ class Project {
 			tab.fitPane = false;
 			return { result: tab.page.viewportSize() };
 		}
-		return pageAction(tab.page, command, folder, signal);
+		// Run the page action, but if it pops a JavaScript dialog the page blocks until the dialog is
+		// answered. Report the open dialog to the caller at once — so an agent or human knows to answer
+		// it — rather than making them wait for the action to time out.
+		const bail = new AbortController();
+		const action = pageAction(tab.page, command, folder, signal);
+		const settled = action.then(
+			() => false,
+			() => false,
+		);
+		void settled.then(() => bail.abort());
+		const opened = tab.whenDialogOpens(bail.signal).then(
+			() => true,
+			() => false,
+		);
+		if (await Promise.race([settled, opened])) {
+			const dialog = tab.dialog;
+			throw new Error(
+				dialog
+					? `A ${dialog.type()} dialog is waiting: "${dialog.message()}". Answer it with the dialog action before continuing.`
+					: "A dialog is waiting. Answer it with the dialog action before continuing.",
+			);
+		}
+		return action;
 	}
 }
 
