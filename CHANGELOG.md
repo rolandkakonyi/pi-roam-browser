@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Right-click in the page. A page's own menu appears as usual; otherwise the pane offers copy, paste, link and image actions. On touch devices, tap **Right-click** first.
+- Ctrl+C and Ctrl+X (or Cmd) in the page copy to your device's clipboard.
+
 ### Fixed
 
 - Opening a new tab restarts Chromium after a crash instead of repeatedly failing until the project times out.

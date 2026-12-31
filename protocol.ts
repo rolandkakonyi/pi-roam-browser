@@ -1,4 +1,4 @@
-import { int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import { bool, int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 
 export type Scope = { project: string; conversation: string; folder: string; agent: boolean };
 export type Point = { x: number; y: number };
@@ -68,12 +68,17 @@ export const Command = union([
 	obj({ action: lit("mouse"), ...parameters.mouse }),
 	obj({ action: lit("scroll"), ...parameters.scroll }),
 	obj({ action: lit("evaluate"), ...parameters.evaluate }),
+	// Owner-only: right-click and copy with the results the streamed page can't show.
+	obj({ action: lit("context"), ...position }),
+	obj({ action: lit("copy"), cut: bool() }),
 	obj({ action: lit("diagnostics"), ...parameters.diagnostics }),
 	obj({ action: lit("inspect"), ...parameters.inspect }),
 	obj({ action: lit("upload"), ...parameters.upload }),
 	obj({ action: lit("download"), ...parameters.download }),
 ]);
 export type Command = Static<typeof Command>;
+/** What a right-click hit, unless the page opened its own menu. */
+export type ContextMenu = { text: string; link?: string; image?: string; editable: boolean };
 export type BrowserState = {
 	scroll?: Point;
 	tabs: { id: string; title: string; url: string }[];
@@ -89,5 +94,6 @@ export type Reply = {
 	result?: unknown;
 	annotation?: Annotation;
 	screenshot?: string;
+	menu?: ContextMenu;
 	installation?: string;
 };

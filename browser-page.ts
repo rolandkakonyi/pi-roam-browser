@@ -3,6 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Page, Request } from "playwright";
+import { contextMenu, copy } from "./native.ts";
 import type { Command, Panel, Point, Region, Reply } from "./protocol.ts";
 
 // Track requests from their start, not just their response: a request made during
@@ -155,6 +156,10 @@ export async function pageAction(page: Page, command: Command, folder: string, s
 			}
 			break;
 		}
+		case "context":
+			return { menu: await contextMenu(page, command) };
+		case "copy":
+			return { result: await copy(page, command.cut ? "cut" : "copy") };
 		case "scroll":
 			if (command.x !== undefined && command.y !== undefined) await page.mouse.move(command.x, command.y);
 			signal?.throwIfAborted();

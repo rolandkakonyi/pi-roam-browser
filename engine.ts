@@ -186,7 +186,7 @@ class Project {
 	async run(scope: Scope, command: Command): Promise<Reply> {
 		const { agent, conversation } = scope;
 		const { action } = command;
-		if (agent && ["state", "takeover", "resume", "install", "fit"].includes(action))
+		if (agent && ["state", "takeover", "resume", "install", "fit", "context", "copy"].includes(action))
 			throw new Error("This action is reserved for the browser owner");
 		if (this.closing) await this.closing;
 		const signal = agent ? this.access.signal : undefined;

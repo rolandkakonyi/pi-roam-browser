@@ -48,6 +48,8 @@ async function render() {
 				break;
 			case "diagnostics":
 				return { result: [`entry: ${command.panel}`] };
+			case "context":
+				return { menu: { text: "", link: "https://example.com/<b>", editable: false } };
 			case "inspect":
 				return { result: "<h1>Title</h1>" };
 			case "annotate": {
@@ -216,4 +218,23 @@ it("offers a one-click install then opens the first tab", async () => {
 	await page.screen.findByText("Chromium required");
 	await click("Install Chromium");
 	await page.screen.findByAltText("Browser page");
+});
+
+it("arms one right-click for touch and opens the link it hit in a new tab", async () => {
+	const { commands, select } = await render();
+	await click("Right-click");
+	select(50, 90);
+	await page.user.click(await page.screen.findByRole("menuitem", { name: "Open link in new tab" }));
+	select(50, 90);
+	await waitFor(() => assert.equal(commands.at(-1)?.action, "mouse"));
+	assert.deepEqual(
+		commands.filter((c) => c.action !== "takeover"),
+		[
+			{ action: "context", x: 80, y: 140 },
+			{ action: "new", url: "https://example.com/<b>" },
+			{ action: "mouse", event: "down", x: 80, y: 140, button: "left" },
+			{ action: "mouse", event: "up", x: 80, y: 140, button: "left" },
+		],
+	);
+	assert.equal(page.screen.queryByRole("menu"), null);
 });

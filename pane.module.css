@@ -184,6 +184,33 @@
 	color: white;
 	font-weight: 600;
 }
+.pane .backdrop,
+.pane .backdrop:enabled:hover {
+	position: absolute;
+	inset: 0;
+	border-radius: 0;
+	background: transparent;
+	cursor: default;
+}
+.popup {
+	position: absolute;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	min-width: 150px;
+	max-width: 85%;
+	overflow: auto;
+	padding: 4px;
+	border: 1px solid var(--line);
+	border-radius: 9px;
+	background: var(--semantic-color-background-surface);
+	box-shadow: 0 4px 16px #0004;
+}
+.pane .popup button {
+	flex: none;
+	min-height: 34px;
+	justify-content: flex-start;
+}
 .panel {
 	overflow: auto;
 	flex: none;

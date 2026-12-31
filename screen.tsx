@@ -8,6 +8,12 @@ type ScreenProps = {
 	pendingSize?: React.RefObject<Viewport | undefined>;
 	mode: "annotate" | "inspect" | undefined;
 	human: boolean;
+	// When armed, the next interaction is sent with the right mouse button so touch
+	// devices (and anyone) can open a page's context menu; onRightClick disarms it.
+	rightClick?: boolean;
+	onRightClick?: () => void;
+	// Runs inside the key event: browsers only allow clipboard writes during a user gesture.
+	onCopy: (cut: boolean) => void;
 	action: (command: Command) => void;
 	children: ReactNode;
 };
@@ -46,7 +52,18 @@ function keyCommand(event: KeyboardEvent): Command | undefined {
 	return { action: "key", key: chord.filter(Boolean).join("+") };
 }
 
-export function Screen({ frame, viewport, pendingSize, mode, human, action, children }: ScreenProps) {
+export function Screen({
+	frame,
+	viewport,
+	pendingSize,
+	mode,
+	human,
+	rightClick,
+	onRightClick,
+	onCopy,
+	action,
+	children,
+}: ScreenProps) {
 	const stage = useRef<HTMLDivElement>(null);
 	const [height, setHeight] = useState<number>();
 	// Container query lengths can resolve to zero while Pi creates the split.
@@ -65,6 +82,7 @@ export function Screen({ frame, viewport, pendingSize, mode, human, action, chil
 		};
 	}, [pendingSize]);
 	const start = useRef<Point | null>(null);
+	const secondary = useRef(false);
 	const [selection, setSelection] = useState<Region>();
 	function pointer(event: PointerEvent<HTMLDivElement>, phase: "down" | "move" | "up") {
 		// Hover menus and tooltips should work without seizing control from Pi.
@@ -74,10 +92,17 @@ export function Screen({ frame, viewport, pendingSize, mode, human, action, chil
 			event.currentTarget.focus({ preventScroll: true });
 			event.currentTarget.setPointerCapture?.(event.pointerId);
 			start.current = at;
+			secondary.current = !mode && (rightClick || event.button === 2);
 		}
 		if (!mode) {
-			const button = event.button === 2 ? "right" : event.button === 1 ? "middle" : "left";
-			action({ action: "mouse", event: phase, ...at, button });
+			if (secondary.current) {
+				// One command for the whole click, so its reply can describe the menu.
+				if (phase === "up") {
+					secondary.current = false;
+					action({ action: "context", ...at });
+					onRightClick?.();
+				}
+			} else action({ action: "mouse", event: phase, ...at, button: event.button === 1 ? "middle" : "left" });
 		} else if (mode === "inspect") {
 			if (phase === "up") action({ action: "inspect", ...at });
 		} else {
@@ -110,7 +135,8 @@ export function Screen({ frame, viewport, pendingSize, mode, human, action, chil
 					onPointerMove={(e) => pointer(e, "move")}
 					onPointerUp={(e) => pointer(e, "up")}
 					onPointerCancel={(e) => {
-						if (!mode) pointer(e, "up");
+						if (!mode && !secondary.current) pointer(e, "up");
+						secondary.current = false;
 						start.current = null;
 						setSelection(undefined);
 					}}
@@ -122,6 +148,13 @@ export function Screen({ frame, viewport, pendingSize, mode, human, action, chil
 					onKeyDown={(e) => {
 						if (mode) return;
 						if (e.key === "Escape") e.currentTarget.blur();
+						const letter = e.key.toLowerCase();
+						if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (letter === "c" || letter === "x")) {
+							e.preventDefault();
+							e.stopPropagation();
+							onCopy(letter === "x");
+							return;
+						}
 						const command = keyCommand(e);
 						if (command) {
 							e.preventDefault();

@@ -10,8 +10,9 @@ import {
 	UploadFileIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import { useRef, useState } from "react";
+import { ContextMenuView } from "./context-menu.tsx";
 import styles from "./pane.module.css";
-import type { Annotation, BrowserState, Command, Panel, Reply } from "./protocol.ts";
+import type { Annotation, BrowserState, Command, ContextMenu, Panel, Point, Reply } from "./protocol.ts";
 import { bounds, Screen } from "./screen.tsx";
 import { type Run, useBrowser } from "./use-browser.ts";
 
@@ -227,6 +228,8 @@ export function BrowserPane({ run, send }: BrowserProps) {
 	const active = state?.active ?? "";
 	const display = output && output.tab === active && output.tool === tool ? output.text : "";
 	const [responsive, setResponsive] = useState(false);
+	const [rightClick, setRightClick] = useState(false);
+	const [menu, setMenu] = useState<{ tab: string; at: Point; menu: ContextMenu }>();
 	const [notes, setNotes] = useState<Note[]>([]);
 	const [draft, setDraft] = useState<Note>();
 	const [message, setMessage] = useState("");
@@ -239,15 +242,46 @@ export function BrowserPane({ run, send }: BrowserProps) {
 	function open(next?: Tool) {
 		setTool(next);
 		setOutput(undefined);
+		setRightClick(false);
 		if (next === "console" || next === "errors" || next === "network") {
 			act({ action: "diagnostics", panel: next }, (reply) =>
 				setOutput({ tab: active, tool: next, text: Array.isArray(reply.result) ? reply.result.join("\n") : "" }),
 			);
 		} else if (next) act({ action: "takeover" });
 	}
+	function write(text: string | Promise<string>) {
+		if (!navigator.clipboard) return setError("Copying needs a secure (HTTPS) connection to Pi.");
+		// Handing over a promise keeps the write inside the gesture that asked for it.
+		const blob = Promise.resolve(text).then((value) => new Blob([value], { type: "text/plain" }));
+		blob.catch(() => {});
+		navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]).catch((reason) => {
+			void blob.then(
+				() => setError(`Could not copy: ${reason}`),
+				() => {}, // nothing was selected
+			);
+		});
+	}
+	function copy(cut: boolean) {
+		write(
+			new Promise((resolve, reject) => {
+				act({ action: "copy", cut }, ({ result }) =>
+					typeof result === "string" && result ? resolve(result) : reject(new Error("Nothing selected")),
+				);
+			}),
+		);
+	}
+	function paste() {
+		if (!navigator.clipboard?.readText) return setError("This browser does not allow pasting from a menu.");
+		navigator.clipboard.readText().then(
+			(text) => text && act({ action: "type", text }),
+			(reason) => setError(`Could not paste: ${reason}`),
+		);
+	}
 	function interact(command: Command) {
 		if (command.action === "annotate" && (draft || sending)) return;
 		act(command, (reply) => {
+			if (reply.menu && command.action === "context")
+				setMenu({ tab: active, at: { x: command.x, y: command.y }, menu: reply.menu });
 			if (command.action === "inspect") setOutput({ tab: active, tool: "elements", text: String(reply.result) });
 			if (reply.annotation && state)
 				setDraft({ id: ++serial.current, tab: state.active, annotation: reply.annotation });
@@ -334,6 +368,19 @@ export function BrowserPane({ run, send }: BrowserProps) {
 						>
 							<UploadFileIcon size={17} />
 						</button>
+						<button
+							type="button"
+							title="Right-click: then tap the page to open its context menu"
+							aria-label="Right-click"
+							aria-pressed={rightClick}
+							onClick={() => {
+								setTool(undefined);
+								setRightClick((on) => !on);
+								act({ action: "takeover" });
+							}}
+						>
+							Right-click
+						</button>
 					</div>
 					{responsive && <Responsive key={size} state={state} act={act} />}
 					{tool === "files" && <Files act={act} />}
@@ -345,8 +392,22 @@ export function BrowserPane({ run, send }: BrowserProps) {
 							viewport={state.viewport}
 							pendingSize={state.fitPane && !showNotes ? pendingSize : undefined}
 							mode={showNotes ? "annotate" : tool === "elements" ? "inspect" : undefined}
+							rightClick={rightClick}
+							onRightClick={() => setRightClick(false)}
+							onCopy={copy}
 							action={interact}
 						>
+							{menu?.tab === state.active && (
+								<ContextMenuView
+									{...menu}
+									viewport={state.viewport}
+									act={act}
+									write={write}
+									copy={copy}
+									paste={paste}
+									close={() => setMenu(undefined)}
+								/>
+							)}
 							{showNotes &&
 								pins.map((note, i) => (
 									<Pin

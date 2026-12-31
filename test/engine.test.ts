@@ -201,3 +201,30 @@ test("pane polling does not keep an idle profile alive or release takeover", asy
 	await run({ action: "new" });
 	assert.equal((await state()).tabs.length, 1);
 });
+
+test("right-click describes its target unless the page has its own menu; copy returns what the page copied", async (t) => {
+	const { url, run, human, evaluate } = await fixture(t);
+	await run({ action: "navigate", url });
+	await evaluate(`document.body.innerHTML = \`<style>body>*{position:absolute;left:0;margin:0;width:200px;height:30px}</style>
+		<a style="top:0" href="/next">link</a><a style="top:40px" href="javascript:alert(1)">script</a>
+		<div style="top:80px" oncontextmenu="event.preventDefault()">own menu</div>
+		<input id="field" style="top:120px" value="field text"><input id="secret" type="password" style="top:160px" value="hunter2">
+		<iframe style="top:200px;border:0" srcdoc="<body style='margin:0'><a href='https://example.com/'>framed</a>"></iframe>\``);
+	const menu = async (y: number) => (await human({ action: "context", x: 10, y })).menu;
+	const copy = async (selector: string, cut = false) => {
+		await human({ action: "evaluate", script: `document.querySelector('${selector}').select()` });
+		return (await human({ action: "copy", cut })).result;
+	};
+	await assert.rejects(run({ action: "context", x: 10, y: 10 }), /owner/);
+	await assert.rejects(run({ action: "copy", cut: false }), /owner/);
+	assert.equal((await menu(10))?.link, `${url}next`);
+	assert.equal((await menu(50))?.link, undefined);
+	assert.equal(await menu(90), undefined);
+	assert.equal((await menu(130))?.editable, true);
+	assert.equal((await menu(170))?.text, "");
+	assert.equal((await menu(208))?.link, "https://example.com/");
+	assert.equal(await copy("#field"), "field text");
+	assert.equal(await copy("#secret"), "");
+	assert.equal(await copy("#field", true), "field text");
+	assert.equal((await human({ action: "evaluate", script: "document.querySelector('#field').value" })).result, "");
+});

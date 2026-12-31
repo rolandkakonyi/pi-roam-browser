@@ -29,6 +29,7 @@ Pi's browser tools open the pane without moving focus out of chat. You can also 
 
 - **Take control.** Click **Take over** or interact with the page. Pi's browser tools pause across the project until you click **Resume**. Closing the pane or sending feedback does not resume control.
 - **Give feedback.** Select **Annotate**, click an element or drag over a region, and save a comment. Edit or remove numbered comments before **Send to Pi**. Send drafts before closing the pane or switching conversations.
+- **Right-click and copy.** Right-click the page, or tap **Right-click** and then the page on a touch device. If the page has no menu of its own, the pane offers copy, paste, link and image actions. Ctrl+C and Ctrl+X copy to your device. Clipboard access needs HTTPS or localhost.
 - **Inspect the page.** Open **Developer tools** for console messages, errors, network summaries or element inspection. Refresh to see new entries. Network summaries include URLs, not response bodies.
 - **Transfer files.** Enter a Playwright selector and a project-relative path. Upload a regular file or save a download to a new file in an existing directory inside the working folder.
 
