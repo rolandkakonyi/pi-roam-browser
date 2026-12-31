@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserContext, CDPSession, chromium, Page } from "playwright";
 import { diagnostics, pageAction } from "./browser-page.ts";
-import type { BrowserState, Command, Point, Reply, Scope, Viewport } from "./protocol.ts";
+import type { BrowserState, Command, Cursor, Point, Reply, Scope, Viewport } from "./protocol.ts";
 
 // Before a pane connects, agent-only tabs still need a deterministic viewport.
 const viewport = { width: 1280, height: 800 };
 const idleTimeout = 30 * 60 * 1000;
+// Bridge the gaps between an agent's quick successive actions, but not its longer thinking.
+const drivingTail = 2000;
 let revision = 0;
 
 class Tab {
@@ -19,6 +22,7 @@ class Tab {
 	revision = 0;
 	fitPane = true;
 	scroll?: Point;
+	cursor?: Cursor;
 
 	constructor(page: Page, paused: () => boolean) {
 		this.page = page;
@@ -66,8 +70,36 @@ class Tab {
 		return session;
 	}
 
+	// Show a watching person where the agent points, and give the cursor time to get there.
+	async point(command: Command) {
+		if (!this.session) return;
+		let at: Point | undefined;
+		if (command.action === "mouse") at = command;
+		else if (command.action === "scroll" && command.x !== undefined && command.y !== undefined)
+			at = { x: command.x, y: command.y };
+		else if (["click", "fill", "upload", "download"].includes(command.action) && "selector" in command) {
+			// Decoration only: the action itself waits for the element and reports what is wrong.
+			const target = this.page.locator(command.selector).first();
+			await target.scrollIntoViewIfNeeded({ timeout: 500 }).catch(() => {});
+			const box = await target.boundingBox({ timeout: 500 }).catch(() => null);
+			if (box) at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+		}
+		if (!at) return;
+		const press =
+			command.action === "mouse"
+				? command.event === "down" || command.event === "click"
+				: command.action !== "scroll";
+		const clicks = this.cursor?.clicks ?? 0;
+		const moved = this.cursor?.x !== at.x || this.cursor.y !== at.y;
+		this.cursor = { x: at.x, y: at.y, clicks };
+		if (!press) return;
+		if (moved) await delay(250);
+		this.cursor = { x: at.x, y: at.y, clicks: clicks + 1 };
+	}
+
 	stop() {
 		clearTimeout(this.timer);
+		this.cursor = undefined;
 		void this.session?.then((session) => session.detach()).catch(() => {});
 		this.session = undefined;
 		this.frame = undefined;
@@ -76,7 +108,7 @@ class Tab {
 	}
 }
 
-type Group = { tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number };
+type Group = { tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number; droveAt?: number };
 
 // A persistent Chromium profile can only be opened once. Conversations have
 // independent tab groups, but share authentication and the human takeover gate.
@@ -171,7 +203,10 @@ class Project {
 				url: tab.page.url(),
 			})),
 		);
+		const driving =
+			!this.access.signal.aborted && (group.agents > 0 || Date.now() - (group.droveAt ?? 0) < drivingTail);
 		return {
+			...(watch && driving && { driving, cursor: active?.cursor }),
 			tabs,
 			active: active?.id ?? "",
 			fitPane: active?.fitPane ?? true,
@@ -232,7 +267,10 @@ class Project {
 			signal?.throwIfAborted();
 			return await this.act(group, command, scope.folder, signal);
 		} finally {
-			if (agent) group.agents--;
+			if (agent) {
+				group.agents--;
+				group.droveAt = Date.now();
+			}
 			// Never deliver an answer (including an error containing page content)
 			// from an operation that was still in flight when the user took over.
 			signal?.throwIfAborted();
@@ -263,6 +301,10 @@ class Project {
 			await tab.resize(command);
 			tab.fitPane = false;
 			return { result: tab.page.viewportSize() };
+		}
+		if (signal) {
+			await tab.point(command);
+			signal.throwIfAborted();
 		}
 		return pageAction(tab.page, command, folder, signal);
 	}

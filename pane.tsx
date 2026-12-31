@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useRef, useState } from "react";
 import styles from "./pane.module.css";
-import type { Annotation, BrowserState, Command, Panel, Reply } from "./protocol.ts";
+import type { Annotation, BrowserState, Command, Cursor, Panel, Reply, Viewport } from "./protocol.ts";
 import { bounds, Screen } from "./screen.tsx";
 import { type Run, useBrowser } from "./use-browser.ts";
 
@@ -219,6 +219,19 @@ function Pin({
 	);
 }
 
+function AgentCursor({ cursor, viewport }: { cursor: Cursor; viewport: Viewport }) {
+	const { left, top } = bounds({ ...cursor, width: 0, height: 0 }, viewport);
+	return (
+		<div className={styles.cursor} style={{ left, top }} aria-hidden="true">
+			{cursor.clicks > 0 && <i key={cursor.clicks} />}
+			<svg viewBox="0 0 16 20" width="16" height="20">
+				<title>Pi</title>
+				<path d="M1 1v15l4-4 2.5 6 3-1.2L8 11h6z" />
+			</svg>
+		</div>
+	);
+}
+
 export function BrowserPane({ run, send }: BrowserProps) {
 	const { pane, pendingSize, state, installation, installing, install, act, error, setError, connectionError } =
 		useBrowser(run);
@@ -271,7 +284,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 	}
 	const pins = draft && !notes.some((n) => n.id === draft.id) ? [...notes, draft] : notes;
 	return (
-		<div className={styles.pane} ref={pane}>
+		<div className={styles.pane} data-driving={state?.driving} ref={pane}>
 			{error && (
 				<div className={styles.error} role="alert">
 					{error}
@@ -347,6 +360,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 							mode={showNotes ? "annotate" : tool === "elements" ? "inspect" : undefined}
 							action={interact}
 						>
+							{state.driving && state.cursor && <AgentCursor cursor={state.cursor} viewport={state.viewport} />}
 							{showNotes &&
 								pins.map((note, i) => (
 									<Pin
@@ -458,11 +472,11 @@ export function BrowserPane({ run, send }: BrowserProps) {
 							)}
 						</div>
 					)}
-					<div className={styles.status} data-control={state.control}>
+					<div className={styles.status} data-control={state.driving ? "agent" : state.control}>
 						<span>
 							{human
 								? "You have control · Pi paused"
-								: state.control === "agent"
+								: state.control === "agent" || state.driving
 									? "Pi is controlling this browser"
 									: "Ready"}
 						</span>

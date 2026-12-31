@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The pane glows while Pi is acting in the browser and shows its cursor and clicks.
+
 ### Fixed
 
 - Opening a new tab restarts Chromium after a crash instead of repeatedly failing until the project times out.

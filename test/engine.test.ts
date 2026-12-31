@@ -201,3 +201,27 @@ test("pane polling does not keep an idle profile alive or release takeover", asy
 	await run({ action: "new" });
 	assert.equal((await state()).tabs.length, 1);
 });
+
+test("a watched agent shows its cursor before it clicks, only while it is acting", async (t) => {
+	const { url, run, human, state, evaluate } = await fixture(t);
+	await run({ action: "navigate", url });
+	await run({ action: "click", selector: "#button" });
+	assert.equal((await state()).cursor, undefined, "nobody was watching");
+	await evaluate("document.querySelector('#button').textContent = 'Start'");
+	const box = (await evaluate(
+		"(({x,y,width,height}) => [x+width/2,y+height/2])(button.getBoundingClientRect())",
+	)) as number[];
+	const click = run({ action: "click", selector: "#button" });
+	const pointed = await until(state, (s) => !!s.cursor);
+	assert.equal(pointed.driving, true);
+	assert.deepEqual([pointed.cursor!.x, pointed.cursor!.y], box);
+	await click;
+	assert.equal((await state()).cursor?.clicks, 1);
+	assert.equal(await evaluate("document.querySelector('#button').textContent"), "Done");
+	await until(state, (s) => !s.driving && !s.cursor);
+	await run({ action: "mouse", event: "move", x: 5, y: 6 });
+	assert.equal((await state()).driving, true);
+	await human({ action: "takeover" });
+	assert.equal((await state()).driving, undefined);
+	assert.equal((await state()).cursor, undefined);
+});

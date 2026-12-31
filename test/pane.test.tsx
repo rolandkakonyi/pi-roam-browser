@@ -217,3 +217,17 @@ it("offers a one-click install then opens the first tab", async () => {
 	await click("Install Chromium");
 	await page.screen.findByAltText("Browser page");
 });
+
+it("shows Pi's cursor and says it is in control only while it is driving", async () => {
+	const { state } = await render();
+	state.control = "idle";
+	await page.screen.findByText("Ready");
+	assert.equal(page.screen.queryByTitle("Pi"), null);
+	Object.assign(state, { driving: true, cursor: { x: 200, y: 100, clicks: 1 } });
+	await page.screen.findByText("Pi is controlling this browser");
+	const cursor = page.screen.getByTitle("Pi").closest("div")!;
+	assert.deepEqual([cursor.style.left, cursor.style.top], ["25%", "25%"]);
+	Object.assign(state, { driving: undefined, cursor: undefined });
+	await page.screen.findByText("Ready");
+	assert.equal(page.screen.queryByTitle("Pi"), null);
+});

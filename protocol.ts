@@ -74,6 +74,7 @@ export const Command = union([
 	obj({ action: lit("download"), ...parameters.download }),
 ]);
 export type Command = Static<typeof Command>;
+export type Cursor = Point & { clicks: number };
 export type BrowserState = {
 	scroll?: Point;
 	tabs: { id: string; title: string; url: string }[];
@@ -83,6 +84,9 @@ export type BrowserState = {
 	control: "agent" | "human" | "idle";
 	revision: number;
 	frame?: string;
+	// The agent acted within the last moments; cursor is where it last pointed.
+	driving?: boolean;
+	cursor?: Cursor;
 };
 export type Reply = {
 	state?: BrowserState;
