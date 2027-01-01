@@ -16,6 +16,7 @@ import {
 	type Annotation,
 	type BrowserState,
 	type DesktopState,
+	type Network,
 	type Panel,
 	type PopupFrame,
 	siteOrigin,
@@ -257,16 +258,17 @@ function Connect({
 	fail: (message: string) => void;
 }) {
 	const [waiting, setWaiting] = useState(false);
+	const [network, setNetwork] = useState<Network>("follow");
+	const target = network === "follow" ? name : "This device (Pi server)";
 	return (
 		<form
 			className={styles.empty}
 			onSubmit={async (event) => {
 				event.preventDefault();
-				const origin = String(new window.FormData(event.currentTarget).get("origin")).trim();
 				setWaiting(true);
 				fail("");
 				try {
-					await run({ action: "connect", machine, origin });
+					await run({ action: "connect", machine, network });
 				} catch (error) {
 					fail(String(error));
 				} finally {
@@ -274,24 +276,26 @@ function Connect({
 				}
 			}}
 		>
-			<strong>Connect to {name} over SSH</strong>
+			<strong>SSH session · {name}</strong>
+			<label>
+				Network{" "}
+				<select disabled={waiting} value={network} onChange={(event) => setNetwork(event.target.value as Network)}>
+					<option value="follow">Follow session</option>
+					<option value="local">Local</option>
+				</select>
+			</label>
 			<span>
-				Allow this conversation to browse one service on the SSH host. This runs a Node.js helper there and opens a
-				temporary Chromium profile here. Pi stays paused until you resume.
+				Allow pages and, once resumed, Pi to reach web services from <strong>{target}</strong>, including localhost
+				and private networks.
 			</span>
-			<div className={styles.row}>
-				<input
-					aria-label="Remote origin"
-					type="url"
-					name="origin"
-					placeholder="http://localhost:3000"
-					required
-					autoComplete="off"
-				/>
-				<button type="submit" className={styles.primary} disabled={waiting}>
-					{waiting ? "Connecting…" : "Connect"}
-				</button>
-			</div>
+			<span>
+				{network === "follow" && `A Node.js helper runs on ${name}. `}
+				Chromium runs on the Pi server with a temporary profile, without project sign-ins. Pi stays paused until you
+				resume.
+			</span>
+			<button type="submit" className={styles.primary} disabled={waiting}>
+				{waiting ? "Connecting…" : "Allow and connect"}
+			</button>
 			{paused && (
 				<button
 					type="button"
@@ -681,7 +685,7 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 				</div>
 			)}
 			{browser.remote ? (
-				<Connect {...browser.remote} run={run} fail={setError} />
+				<Connect key={browser.remote.machine} {...browser.remote} run={run} fail={setError} />
 			) : !state ? (
 				<div className={styles.empty}>
 					<ComputerIcon size={28} />
@@ -717,7 +721,8 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 				<>
 					{state.remote && (
 						<div className={styles.row}>
-							SSH · {state.remote.origin}
+							Network ·{" "}
+							{state.remote.network === "follow" ? `Follow session (${state.remote.name})` : "Local (Pi server)"}
 							<button
 								type="button"
 								onClick={() => void run({ action: "disconnect" }).catch((error) => setError(String(error)))}
@@ -965,6 +970,7 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 									? "Pi is controlling this browser"
 									: "Ready"}
 						</span>
+						{!state.remote && <small>Network · This device</small>}
 						{sharingControl}
 						{owner && (
 							<select

@@ -627,37 +627,56 @@ it("offers a one-click install then opens the first tab", async () => {
 	await page.screen.findByAltText("Browser page");
 });
 
-it("asks before connecting to an SSH service and binds Disconnect to the approved profile", async () => {
+it("asks before enabling an SSH network and binds Disconnect to the approved profile", async () => {
 	const actions: Command[] = [];
 	const remote = { machine: "test-id", name: "Test host", paused: false };
-	let connected = false;
+	let connected: "follow" | "local" | undefined;
 	async function run(command: Command, grant?: string): Promise<Reply> {
 		if (command.action === "state")
 			return connected
-				? { state: { ...initial, control: "human", remote: { id: "grant", origin: "http://localhost:3000" } } }
+				? {
+						state: {
+							...initial,
+							control: "human",
+							remote: { id: "grant", network: connected, name: remote.name },
+						},
+					}
 				: { remote };
 		actions.push(command);
-		if (command.action === "connect") connected = true;
+		if (command.action === "connect") {
+			assert.equal(grant, remote.machine);
+			connected = command.network;
+		}
 		if (command.action === "disconnect" && grant === "grant") {
-			connected = false;
+			connected = undefined;
 			remote.paused = true;
 		}
 		if (command.action === "resume") assert.equal(grant, remote.machine);
 		return {};
 	}
 	page.render(<BrowserPane run={run} send={async () => {}} />);
-	await page.screen.findByText("Connect to Test host over SSH");
+	await page.screen.findByText("SSH session · Test host");
 	assert.deepEqual(actions, []);
-	await page.user.type(page.screen.getByLabelText("Remote origin"), "http://localhost:3000");
-	await click("Connect");
-	await page.screen.findByText("SSH · http://localhost:3000");
+	assert.equal((page.screen.getByLabelText("Network") as HTMLSelectElement).value, "follow");
+	assert.ok(page.screen.getByText(/localhost and private networks/));
+	await click("Allow and connect");
+	await page.screen.findByText("Network · Follow session (Test host)");
 	assert.ok(page.screen.getByRole("button", { name: "Sign in" }).hasAttribute("disabled"));
 	assert.ok(page.screen.getByRole("button", { name: "File transfer" }).hasAttribute("disabled"));
 	await click("Disconnect");
-	await page.screen.findByText("Connect to Test host over SSH");
+	await page.screen.findByText("SSH session · Test host");
+	await page.user.selectOptions(page.screen.getByLabelText("Network"), "local");
+	assert.ok(page.screen.getByText("This device (Pi server)"));
+	assert.equal(actions.length, 2);
+	await click("Allow and connect");
+	await page.screen.findByText("Network · Local (Pi server)");
+	await click("Disconnect");
+	await page.screen.findByText("SSH session · Test host");
 	await click("Resume Pi");
 	assert.deepEqual(actions, [
-		{ action: "connect", machine: "test-id", origin: "http://localhost:3000" },
+		{ action: "connect", machine: "test-id", network: "follow" },
+		{ action: "disconnect" },
+		{ action: "connect", machine: "test-id", network: "local" },
 		{ action: "disconnect" },
 		{ action: "resume" },
 	]);

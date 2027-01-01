@@ -17,7 +17,7 @@ npm run test:e2e
 
 On Linux, use `npm exec -- playwright install --with-deps chromium --no-shell` if system libraries are missing. If Chromium reports **No usable sandbox**, check [Chromium's guidance on user namespaces](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md). Keep sandboxing enabled.
 
-The tests use disposable profiles, loopback sites and a scripted model. They do not need a personal browser session or model credentials. The end-to-end suite launches Pi Roam, a browser for its UI and a second browser for the streamed page.
+The tests use disposable profiles, loopback sites and a scripted model. They do not need a personal browser session or model credentials. The HTTPS and WebSocket fixture uses `openssl` on PATH to generate a temporary certificate. The end-to-end suite launches Pi Roam, a browser for its UI and a second browser for the streamed page.
 
 ### Compare stream pacing and resolution
 

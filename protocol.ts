@@ -12,6 +12,8 @@ import {
 	union,
 } from "@earendil-works/pi-roam/v1";
 
+const network = oneOf("follow", "local");
+export type Network = Static<typeof network>;
 const sharingMode = oneOf("private", "isolated", "authenticated");
 export type SharingMode = Static<typeof sharingMode>;
 export type Sharing = { view: string; mode: SharingMode; owner: boolean; files: boolean; locked?: boolean };
@@ -109,7 +111,7 @@ export const Command = union([
 	obj({ action: lit("share"), mode: sharingMode, confirmSignIns: opt(bool()) }),
 	obj({ action: lit("collaborate"), enabled: bool() }),
 	obj({ action: lit("desktop"), origin: url }),
-	obj({ action: lit("connect"), machine: str({ min: 1, max: 200 }), origin: str({ min: 1, max: 128 }) }),
+	obj({ action: lit("connect"), machine: str({ min: 1, max: 200 }), network }),
 	obj({ action: lit("disconnect") }),
 	obj({ action: lit("context"), ...position }),
 	obj({ action: lit("link"), ...position }),
@@ -152,7 +154,7 @@ export type BrowserState = {
 	toolbar?: { id: string; name: string; version: string };
 	popup?: PopupFrame;
 	desktop?: DesktopState;
-	remote?: { origin: string; id: string };
+	remote?: { network: Network; name: string; id: string };
 	lastInputBy?: string;
 	collaborative?: boolean;
 	scroll?: Point;

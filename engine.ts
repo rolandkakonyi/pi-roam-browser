@@ -17,7 +17,7 @@ import {
 	siteOrigin,
 	type Viewport,
 } from "./protocol.ts";
-import { RemoteBrowsers, type RemoteProfile, restrictRemote } from "./remote-browser.ts";
+import { RemoteBrowsers, type RemoteProfile } from "./remote-browser.ts";
 import type { RemoteHost } from "./remote-proxy.ts";
 
 // Before a pane connects, agent-only tabs still need a deterministic viewport.
@@ -416,7 +416,6 @@ class Project {
 				}),
 			})
 			.then(async (context) => {
-				if (this.remote) await restrictRemote(context, this.remote);
 				if (this.action) await prepareActions(context, this.profile);
 
 				context.setDefaultTimeout(10_000);
