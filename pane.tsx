@@ -7,25 +7,151 @@ import {
 	ComputerIcon,
 	DrawIcon,
 	RefreshIcon,
+	SearchIcon,
 	UploadFileIcon,
 } from "@earendil-works/pi-roam/v1/web";
-import { useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import styles from "./pane.module.css";
-import type { Annotation, BrowserState, Command, Cursor, Panel, Reply, Viewport } from "./protocol.ts";
+import {
+	type Annotation,
+	type BrowserState,
+	type Cursor,
+	type DesktopState,
+	type Network,
+	type Panel,
+	type PopupFrame,
+	siteOrigin,
+	type Viewport,
+} from "./protocol.ts";
 import { bounds, Screen } from "./screen.tsx";
-import { type Run, useBrowser } from "./use-browser.ts";
+import { BrowserSharing } from "./sharing.tsx";
+import { type Action, activeUrl, type Run, useBrowser } from "./use-browser.ts";
 
-type BrowserProps = { run: Run; send: (annotations: Annotation[], message: string) => Promise<void> };
+type BrowserProps = {
+	nameOf?: (id: string) => string | undefined;
+	run: Run;
+	send: (annotations: Annotation[], message: string, view?: string) => Promise<void>;
+};
 type Note = { id: number; tab: string; annotation: Annotation };
-type Tool = "annotate" | "files" | "elements" | Panel;
-type Action = (command: Command, done?: (reply: Reply) => void) => void;
+type Tool = "annotate" | "desktop" | "files" | "elements" | Panel;
 
 function target(value: string) {
 	if (/^(https?:\/\/|about:blank$)/i.test(value)) return value;
 	return /^(localhost|127\.0\.0\.1|\[::1\])(?:[:/?#]|$)/i.test(value) ? `http://${value}` : `https://${value}`;
 }
 
-function Navigation({ state, act }: { state: BrowserState; act: Action }) {
+function ActionPopup({ frame, act, name }: { frame: PopupFrame; act: Action; name: string }) {
+	const image = useRef<HTMLImageElement>(null);
+	const popup = frame.id;
+	// Losing the view can revoke the RPC itself. The server also expires
+	// unwatched popups and closes them on sharing or location changes.
+	const dismiss = useEffectEvent(() => act({ action: "dismissPopup", popup }, undefined, () => {}));
+	useEffect(() => {
+		// The owner may have moved on to another input while Chromium was loading.
+		if (document.hidden || document.activeElement !== document.body) {
+			dismiss();
+			return;
+		}
+		image.current?.focus();
+		function outside(event: PointerEvent) {
+			if (event.target !== image.current) dismiss();
+		}
+		document.addEventListener("pointerdown", outside, true);
+		document.addEventListener("visibilitychange", dismiss);
+		window.addEventListener("blur", dismiss);
+		return () => {
+			document.removeEventListener("pointerdown", outside, true);
+			document.removeEventListener("visibilitychange", dismiss);
+			window.removeEventListener("blur", dismiss);
+			dismiss();
+		};
+	}, []);
+	return (
+		<img
+			ref={image}
+			className={styles.popup}
+			width={frame.width}
+			alt={name}
+			draggable={false}
+			tabIndex={-1}
+			src={`data:image/jpeg;base64,${frame.jpeg}`}
+			onClick={(event) => {
+				const element = event.currentTarget;
+				const box = element.getBoundingClientRect();
+				act({
+					action: "popupClick",
+					popup,
+					x: ((event.clientX - box.left) * frame.width) / box.width,
+					y: ((event.clientY - box.top) * frame.height) / box.height,
+				});
+			}}
+			onKeyDown={(event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				if (event.key === "Escape") act({ action: "dismissPopup", popup });
+				else if (!event.metaKey && !event.altKey && !event.ctrlKey && !event.nativeEvent.isComposing)
+					act({ action: "popupKey", popup, key: event.key });
+			}}
+		/>
+	);
+}
+
+function ActionButton({ state, act, tab }: { state: BrowserState; act: Action; tab: BrowserState["tabs"][number] }) {
+	const [confirm, setConfirm] = useState(false);
+	const action = state.toolbar!;
+	const origin = siteOrigin(tab.url);
+	return (
+		<>
+			<button
+				type="button"
+				title={`${action.name} · pauses Pi`}
+				disabled={origin === "about:blank" || !!state.popup}
+				aria-expanded={confirm || !!state.popup}
+				onClick={() => setConfirm(!confirm)}
+			>
+				Action
+			</button>
+			{confirm && (
+				<div className={`${styles.popup} ${styles.consent}`}>
+					<strong>
+						{action.name} {action.version}
+					</strong>
+					<p>
+						Only open code you trust. It can read and change the signed-in page at <bdi>{origin}</bdi>, see and
+						manage other project tabs, and send data elsewhere. Separate windows don’t isolate permissions.
+					</p>
+					<p>Pi pauses across the project until Resume. Page changes may then be visible to Pi.</p>
+					<button type="button" onClick={() => setConfirm(false)}>
+						Cancel
+					</button>
+					<button
+						type="button"
+						className={styles.primary}
+						onClick={() => {
+							setConfirm(false);
+							act({ action: "openPopup", tab: tab.id, url: tab.url, confirmAction: action.id });
+						}}
+					>
+						Pause Pi and open action
+					</button>
+				</div>
+			)}
+			{state.popup?.jpeg && <ActionPopup key={state.popup.id} name={action.name} frame={state.popup} act={act} />}
+		</>
+	);
+}
+
+function Navigation({
+	connecting,
+	state,
+	act,
+	address,
+}: {
+	state: BrowserState;
+	act: Action;
+	address: RefObject<HTMLInputElement | null>;
+	connecting: boolean;
+}) {
 	const tab = state.tabs.find((t) => t.id === state.active);
 	const [draft, setDraft] = useState<string>();
 	return (
@@ -91,6 +217,7 @@ function Navigation({ state, act }: { state: BrowserState; act: Action }) {
 				</button>
 				<input
 					aria-label="Address"
+					ref={address}
 					placeholder="Enter a URL"
 					autoComplete="off"
 					spellCheck={false}
@@ -99,7 +226,7 @@ function Navigation({ state, act }: { state: BrowserState; act: Action }) {
 					onChange={(e) => setDraft(e.target.value)}
 					onFocus={(e) => {
 						e.target.select();
-						act({ action: "takeover" });
+						if (!state.collaborative) act({ action: "takeover" });
 					}}
 					onKeyDown={(e) => {
 						if (e.key === "Escape") {
@@ -111,8 +238,215 @@ function Navigation({ state, act }: { state: BrowserState; act: Action }) {
 				<button type="submit" disabled={!draft?.trim()}>
 					Go
 				</button>
+				{!connecting && state.toolbar && tab && (
+					<ActionButton key={`${state.toolbar.id}:${tab.url}`} tab={tab} state={state} act={act} />
+				)}
 			</form>
 		</>
+	);
+}
+
+function Connect({
+	machine,
+	name,
+	paused,
+	run,
+	fail,
+}: {
+	machine: string;
+	name: string;
+	paused?: boolean;
+	run: Run;
+	fail: (message: string) => void;
+}) {
+	const [waiting, setWaiting] = useState(false);
+	const [network, setNetwork] = useState<Network>("follow");
+	const target = network === "follow" ? name : "This device (Pi server)";
+	return (
+		<form
+			className={styles.empty}
+			onSubmit={async (event) => {
+				event.preventDefault();
+				setWaiting(true);
+				fail("");
+				try {
+					await run({ action: "connect", machine, network });
+				} catch (error) {
+					fail(String(error));
+				} finally {
+					setWaiting(false);
+				}
+			}}
+		>
+			<strong>SSH session · {name}</strong>
+			<label>
+				Network{" "}
+				<select disabled={waiting} value={network} onChange={(event) => setNetwork(event.target.value as Network)}>
+					<option value="follow">Follow session</option>
+					<option value="local">Local</option>
+				</select>
+			</label>
+			<span>
+				Allow pages and, once resumed, Pi to reach web services from <strong>{target}</strong>, including localhost
+				and private networks.
+			</span>
+			<span>
+				{network === "follow" && `A Node.js helper runs on ${name}. `}
+				Chromium runs on the Pi server with a temporary profile, without project sign-ins. Pi stays paused until you
+				resume.
+			</span>
+			<button type="submit" className={styles.primary} disabled={waiting}>
+				{waiting ? "Connecting…" : "Allow and connect"}
+			</button>
+			{paused && (
+				<button
+					type="button"
+					disabled={waiting}
+					onClick={() => void run({ action: "resume" }).catch((error) => fail(String(error)))}
+				>
+					Resume Pi
+				</button>
+			)}
+		</form>
+	);
+}
+
+function ManualSignIn({
+	url,
+	act,
+	close,
+	fail,
+}: {
+	url?: string;
+	act: Action;
+	close: () => void;
+	fail: (message: string) => void;
+}) {
+	const origin = siteOrigin(url);
+	const [opening, setOpening] = useState(false);
+	return (
+		<div className={styles.panel}>
+			<p>
+				Open <strong>{origin === "about:blank" ? "a blank tab" : origin}</strong> on the Pi Roam server’s desktop
+				without automation?
+			</p>
+			<p>
+				This closes all browser tabs across this project. Save your work first. Pi stays paused. Use a test account
+				and don’t save passwords.
+			</p>
+			<div className={styles.row}>
+				<button type="button" disabled={opening} onClick={close}>
+					Cancel
+				</button>
+				<button
+					type="button"
+					className={styles.primary}
+					disabled={opening}
+					onClick={() => {
+						setOpening(true);
+						act({ action: "desktop", origin }, close, (reason) => {
+							setOpening(false);
+							fail(String(reason));
+						});
+					}}
+				>
+					{opening ? "Opening…" : "Close tabs and open Chromium"}
+				</button>
+			</div>
+		</div>
+	);
+}
+
+function DesktopSignIn({ status, act, fail }: { status: DesktopState; act: Action; fail: (message: string) => void }) {
+	const [returning, setReturning] = useState(false);
+	const finished = status === "closed" || status === "failed";
+	return (
+		<div className={styles.empty}>
+			<ComputerIcon size={28} />
+			<strong>Manual sign-in · Pi paused</strong>
+			{status === "opening" && <span>Opening Chromium…</span>}
+			{status === "open" && (
+				<span>
+					Sign in on the Pi Roam server’s desktop, then quit Chromium (⌘Q on Mac). The pane won’t see your screen
+					or keystrokes.
+				</span>
+			)}
+			{status === "failed" && (
+				<span>Chromium couldn’t start or exited unexpectedly. Check that the server has a graphical desktop.</span>
+			)}
+			{finished && (
+				<>
+					<span>
+						Review the site in the pane before you resume Pi. Persistent sign-ins are shared across this project.
+					</span>
+					<button
+						type="button"
+						className={styles.primary}
+						disabled={returning}
+						onClick={() => {
+							setReturning(true);
+							act({ action: "returnToPane" }, undefined, (reason) => {
+								setReturning(false);
+								fail(String(reason));
+							});
+						}}
+					>
+						{returning ? "Returning…" : "Return to pane"}
+					</button>
+				</>
+			)}
+		</div>
+	);
+}
+
+function FindBar({ act, close }: { act: Action; close: () => void }) {
+	const input = useRef<HTMLInputElement>(null);
+	const [found, setFound] = useState(true);
+	useEffect(() => {
+		input.current?.focus();
+	}, []);
+	function search(backwards = false) {
+		const query = input.current?.value;
+		if (query) act({ action: "find", query, backwards }, (reply) => setFound(reply.result === true));
+	}
+	return (
+		<form
+			className={styles.row}
+			onSubmit={(e) => {
+				e.preventDefault();
+				search();
+			}}
+		>
+			<input
+				ref={input}
+				aria-label="Find in page"
+				type="text"
+				placeholder="Find in page"
+				maxLength={4096}
+				onChange={() => setFound(true)}
+				onKeyDown={(e) => {
+					if (e.key === "Escape") {
+						e.preventDefault();
+						e.stopPropagation();
+						close();
+					}
+					if (e.key === "Enter" && e.shiftKey) {
+						e.preventDefault();
+						search(true);
+					}
+				}}
+			/>
+			{!found && <output>No match</output>}
+			<button type="button" aria-label="Previous match" onClick={() => search(true)}>
+				<ChevronLeftIcon />
+			</button>
+			<button type="submit" aria-label="Next match">
+				<ChevronRightIcon />
+			</button>
+			<button type="button" aria-label="Close find" onClick={close}>
+				<CloseIcon />
+			</button>
+		</form>
 	);
 }
 
@@ -151,7 +485,7 @@ function Responsive({ state, act }: { state: BrowserState; act: Action }) {
 	);
 }
 
-function Files({ act }: { act: Action }) {
+function Files({ act, state }: { act: Action; state: BrowserState }) {
 	const [direction, setDirection] = useState<"upload" | "download">("upload");
 	const [success, setSuccess] = useState(false);
 	return (
@@ -161,8 +495,14 @@ function Files({ act }: { act: Action }) {
 			onSubmit={(e) => {
 				e.preventDefault();
 				const data = new window.FormData(e.currentTarget);
-				act({ action: direction, selector: String(data.get("selector")), path: String(data.get("path")) }, () =>
-					setSuccess(true),
+				act(
+					{
+						action: direction,
+						target: { tab: state.active, url: activeUrl(state) ?? "" },
+						selector: String(data.get("selector")),
+						path: String(data.get("path")),
+					},
+					() => setSuccess(true),
 				);
 			}}
 		>
@@ -203,7 +543,7 @@ function Pin({
 	const { region, scroll, url, viewport, comment } = note.annotation;
 	if (
 		note.tab !== state.active ||
-		state.tabs.find((t) => t.id === state.active)?.url !== url ||
+		activeUrl(state) !== url ||
 		viewport.width !== state.viewport.width ||
 		viewport.height !== state.viewport.height
 	)
@@ -232,14 +572,69 @@ function AgentCursor({ cursor, viewport }: { cursor: Cursor; viewport: Viewport 
 	);
 }
 
-export function BrowserPane({ run, send }: BrowserProps) {
-	const { pane, pendingSize, state, installation, installing, install, act, error, setError, connectionError } =
-		useBrowser(run);
+export function BrowserPane({ run, send, nameOf }: BrowserProps) {
+	const browser = useBrowser(run);
+	// A sharing boundary must not carry over private notes, menu targets or form drafts.
+	return (
+		<Pane
+			key={browser.sharing?.locked ? "locked" : browser.view}
+			browser={browser}
+			run={browser.run}
+			nameOf={nameOf}
+			send={send}
+		/>
+	);
+}
+
+function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnType<typeof useBrowser> }) {
+	const {
+		pane,
+		pendingSize,
+		state,
+		sharing,
+		canInstall,
+		installation,
+		installing,
+		install,
+		act,
+		clip,
+		error,
+		setError,
+		connectionError,
+	} = browser;
+	const owner = sharing?.owner !== false;
+	const sharingControl = sharing && <BrowserSharing sharing={sharing} run={run} fail={setError} />;
 	const [tool, setTool] = useState<Tool>();
 	const [output, setOutput] = useState<{ tab: string; tool: Tool; text: string }>();
 	const active = state?.active ?? "";
 	const display = output && output.tab === active && output.tool === tool ? output.text : "";
 	const [responsive, setResponsive] = useState(false);
+	const address = useRef<HTMLInputElement>(null);
+	const [searching, setSearching] = useState(false);
+	function find() {
+		setSearching(true);
+		if (!state?.collaborative) act({ action: "takeover" });
+		pane.current?.querySelector<HTMLInputElement>('input[aria-label="Find in page"]')?.select();
+	}
+	function closeFind() {
+		setSearching(false);
+		pane.current?.querySelector<HTMLElement>('[role="application"]')?.focus();
+	}
+	function shortcut(e: KeyboardEvent) {
+		if (!state || state.desktop || state.popup || e.nativeEvent.isComposing || e.shiftKey) return;
+		const key = e.key.toLowerCase();
+		const primary = e.metaKey || e.ctrlKey;
+		if (primary && !e.altKey && key === "l") address.current?.select();
+		else if (primary && !e.altKey && key === "f") find();
+		else if (primary && !e.altKey && key === "t") act({ action: "new" });
+		else if (primary && !e.altKey && key === "w" && active) act({ action: "close", tab: active });
+		else if (active && ((primary && key === "r") || e.key === "F5")) act({ action: "reload" });
+		else if (active && ((e.altKey && key === "arrowleft") || (e.metaKey && key === "["))) act({ action: "back" });
+		else if (active && ((e.altKey && key === "arrowright") || (e.metaKey && key === "]"))) act({ action: "forward" });
+		else return;
+		e.preventDefault();
+		e.stopPropagation();
+	}
 	const [notes, setNotes] = useState<Note[]>([]);
 	const [draft, setDraft] = useState<Note>();
 	const [message, setMessage] = useState("");
@@ -256,22 +651,33 @@ export function BrowserPane({ run, send }: BrowserProps) {
 			act({ action: "diagnostics", panel: next }, (reply) =>
 				setOutput({ tab: active, tool: next, text: Array.isArray(reply.result) ? reply.result.join("\n") : "" }),
 			);
-		} else if (next) act({ action: "takeover" });
+		} else if (next && !state?.collaborative) act({ action: "takeover" });
 	}
-	function interact(command: Command) {
+	const interact: Action = (command, done, failed) => {
+		if (command.action !== "inspect" && command.action !== "annotate") return act(command, done, failed);
 		if (command.action === "annotate" && (draft || sending)) return;
-		act(command, (reply) => {
-			if (command.action === "inspect") setOutput({ tab: active, tool: "elements", text: String(reply.result) });
-			if (reply.annotation && state)
-				setDraft({ id: ++serial.current, tab: state.active, annotation: reply.annotation });
-		});
-	}
+		act(
+			command,
+			(reply) => {
+				if (command.action === "inspect") {
+					setTool("elements");
+					setOutput({ tab: active, tool: "elements", text: String(reply.result) });
+				}
+				if (reply.annotation && state) {
+					setTool("annotate");
+					setDraft({ id: ++serial.current, tab: state.active, annotation: reply.annotation });
+				}
+			},
+			failed,
+		);
+	};
 	async function submit() {
 		setSending(true);
 		try {
 			await send(
 				notes.map((n) => n.annotation),
 				message.trim(),
+				browser.view,
 			);
 			setNotes([]);
 			setMessage("");
@@ -284,7 +690,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 	}
 	const pins = draft && !notes.some((n) => n.id === draft.id) ? [...notes, draft] : notes;
 	return (
-		<div className={styles.pane} data-driving={state?.driving} ref={pane}>
+		<div className={styles.pane} data-driving={state?.driving} ref={pane} onKeyDownCapture={shortcut}>
 			{error && (
 				<div className={styles.error} role="alert">
 					{error}
@@ -293,33 +699,98 @@ export function BrowserPane({ run, send }: BrowserProps) {
 					</button>
 				</div>
 			)}
-			{!state ? (
+			{browser.remote ? (
+				<Connect key={browser.remote.machine} {...browser.remote} run={run} fail={setError} />
+			) : !state ? (
 				<div className={styles.empty}>
 					<ComputerIcon size={28} />
-					<span>{connectionError || installation || "Starting browser…"}</span>
-					{installation !== undefined && (
+					{sharing?.locked && sharing.mode !== "private" ? (
+						<>
+							<span>This session still shares a browser on This device.</span>
+							<button
+								type="button"
+								onClick={() =>
+									void run({ action: "share", mode: "private" }).catch((error) => setError(String(error)))
+								}
+							>
+								Stop sharing local browser
+							</button>
+						</>
+					) : sharing?.locked ? (
+						<>
+							<span>This session has other members. Choose a shared browser to get started.</span>
+							{sharingControl}
+						</>
+					) : (
+						<span>{connectionError || installation || "Starting browser…"}</span>
+					)}
+					{canInstall && installation !== undefined && (
 						<button className={styles.primary} type="button" disabled={installing} onClick={install}>
 							{installing ? "Installing…" : "Install Chromium"}
 						</button>
 					)}
 				</div>
+			) : state.desktop ? (
+				<DesktopSignIn status={state.desktop} act={act} fail={setError} />
 			) : (
 				<>
-					<Navigation key={`nav-${state.active}`} state={state} act={act} />
+					{state.remote && (
+						<div className={styles.row}>
+							Network ·{" "}
+							{state.remote.network === "follow" ? `Follow session (${state.remote.name})` : "Local (Pi server)"}
+							<button
+								type="button"
+								onClick={() => void run({ action: "disconnect" }).catch((error) => setError(String(error)))}
+							>
+								Disconnect
+							</button>
+						</div>
+					)}
+					<Navigation
+						key={`nav-${state.active}`}
+						connecting={browser.connecting}
+						state={state}
+						act={act}
+						address={address}
+					/>
 					<div className={styles.row}>
 						<button
 							type="button"
 							title="Responsive mode"
 							aria-label="Responsive mode"
+							disabled={!owner}
 							aria-pressed={responsive}
 							onClick={() => {
 								setResponsive(!responsive);
-								act({ action: "takeover" });
+								if (!state.collaborative) act({ action: "takeover" });
 							}}
 						>
 							<ComputerIcon size={16} />
 							{size}
 						</button>
+						{browser.videoMode && owner && (
+							<button
+								type="button"
+								aria-pressed={!!browser.video}
+								disabled={browser.connecting || (!browser.video && browser.videoMode !== "available")}
+								aria-label={browser.video ? "Video on" : "Video"}
+								aria-busy={browser.connecting}
+								onClick={browser.toggleVideo}
+								title={
+									browser.videoFailed
+										? "Video disconnected. Using JPEG."
+										: browser.video
+											? "Switch back to JPEG"
+											: browser.connecting
+												? "Connecting…"
+												: browser.videoMode === "busy"
+													? "Video in use"
+													: "Use a direct encrypted video connection to this Pi server"
+								}
+							>
+								{browser.connecting ? "…" : "Video"}
+							</button>
+						)}
 						<button
 							type="button"
 							aria-label="Annotate"
@@ -341,24 +812,54 @@ export function BrowserPane({ run, send }: BrowserProps) {
 						<button
 							type="button"
 							title="File transfer"
+							disabled={!!state.remote || sharing?.files === false}
 							aria-label="File transfer"
 							aria-pressed={tool === "files"}
 							onClick={() => open(tool === "files" ? undefined : "files")}
 						>
 							<UploadFileIcon size={17} />
 						</button>
+						<button
+							type="button"
+							aria-label="Find in page"
+							title="Find in page"
+							aria-pressed={searching}
+							onClick={searching ? closeFind : find}
+						>
+							<SearchIcon size={16} />
+						</button>
+						<button
+							type="button"
+							aria-pressed={tool === "desktop"}
+							title="Manual sign-in on the server desktop"
+							disabled={!!state.remote || !!draft || sending || (sharing && sharing.mode !== "private")}
+							onClick={() => open(tool === "desktop" ? undefined : "desktop")}
+						>
+							Sign in
+						</button>
 					</div>
+					{searching && <FindBar key={`find-${active}`} act={act} close={closeFind} />}
 					{responsive && <Responsive key={size} state={state} act={act} />}
-					{tool === "files" && <Files act={act} />}
-					{state.frame && state.active ? (
+					{tool === "files" && <Files key={JSON.stringify([active, activeUrl(state)])} act={act} state={state} />}
+					{tool === "desktop" && (
+						<ManualSignIn url={activeUrl(state)} act={act} close={() => open()} fail={setError} />
+					)}
+					{state.active ? (
 						<Screen
 							key={state.active}
 							human={human}
+							inert={!!state.popup}
+							shared={!!sharing && sharing.mode !== "private"}
+							url={activeUrl(state)}
 							frame={state.frame}
+							video={browser.video}
 							viewport={state.viewport}
-							pendingSize={state.fitPane && !showNotes ? pendingSize : undefined}
+							pendingSize={owner && state.fitPane && !showNotes ? pendingSize : undefined}
 							mode={showNotes ? "annotate" : tool === "elements" ? "inspect" : undefined}
 							action={interact}
+							run={run}
+							clip={clip}
+							find={find}
 						>
 							{state.driving && state.cursor && <AgentCursor cursor={state.cursor} viewport={state.viewport} />}
 							{showNotes &&
@@ -376,9 +877,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 								))}
 						</Screen>
 					) : (
-						<div className={styles.empty}>
-							{state.active ? "Waiting for page…" : "No open tabs. Enter a URL or open a new tab."}
-						</div>
+						<div className={styles.empty}>No open tabs. Enter a URL or open a new tab.</div>
 					)}
 					{dev && (
 						<div className={styles.panel}>
@@ -474,23 +973,45 @@ export function BrowserPane({ run, send }: BrowserProps) {
 					)}
 					<div className={styles.status} data-control={state.driving ? "agent" : state.control}>
 						<span>
+							{state.lastInputBy && (
+								<small className={styles.activity}>
+									Last input: {nameOf?.(state.lastInputBy) || "Participant"}
+								</small>
+							)}
 							{human
-								? "You have control · Pi paused"
+								? sharing && sharing.mode !== "private"
+									? "Pi paused"
+									: "You have control · Pi paused"
 								: state.control === "agent" || state.driving
 									? "Pi is controlling this browser"
 									: "Ready"}
 						</span>
-						{human ? (
-							<button
-								type="button"
-								className={styles.primary}
-								onClick={() => act({ action: "resume" }, () => open())}
+						{!state.remote && <small>Network · This device</small>}
+						{sharingControl}
+						{owner && (
+							<select
+								aria-label="Pi control"
+								title="Automatic takeover pauses Pi when you interact. In collaborative mode, pause Pi yourself before entering private data."
+								value={state.collaborative ? "together" : "auto"}
+								onChange={(e) => act({ action: "collaborate", enabled: e.target.value === "together" })}
 							>
-								Resume
-							</button>
+								<option value="auto">Auto takeover</option>
+								<option value="together">Collaborative</option>
+							</select>
+						)}
+						{human ? (
+							owner && (
+								<button
+									type="button"
+									className={styles.primary}
+									onClick={() => act({ action: "resume" }, () => open())}
+								>
+									Resume
+								</button>
+							)
 						) : (
 							<button type="button" onClick={() => act({ action: "takeover" })}>
-								Take over
+								{state.collaborative ? "Pause Pi" : "Take over"}
 							</button>
 						)}
 					</div>
