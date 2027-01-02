@@ -8,6 +8,7 @@ import {
 	plugin,
 	useAction,
 	useHeld,
+	usePeople,
 	useRegistry,
 } from "@earendil-works/pi-roam/v1/web";
 import { type SwitchLabel, switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
@@ -75,6 +76,7 @@ function BrowserView({ session, conversation, route }: SidePartProps<Conversatio
 
 const none = [] as const;
 function Connected({ session, conversation }: { session: SessionId; conversation: ConversationKey }) {
+	const people = usePeople(session);
 	const hold = useHeld(Browser, { session }, none);
 	const browser = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap } = useAction(browser);
@@ -101,19 +103,25 @@ function Connected({ session, conversation }: { session: SessionId; conversation
 		);
 	}
 	const remote = browser.plain;
-	async function run(command: Command): Promise<Reply> {
-		const result = await overlap((ctx) => remote.run({ conversation, command }, ctx));
+	async function run(command: Command, view?: string): Promise<Reply> {
+		const result = await overlap((ctx) => remote.run({ conversation, command, view }, ctx));
 		if (result.kind === "failed") throw new Error(result.error);
-		return JSON.parse(result.value);
+		const reply: Reply = JSON.parse(result.value.reply);
+		if (reply.state) reply.state.frame = result.value.frame as Uint8Array<ArrayBuffer> | undefined;
+		return reply;
 	}
-	async function send(annotations: Annotation[], message: string) {
+	async function send(annotations: Annotation[], message: string, view?: string) {
 		const channel = sender?.can.send;
 		if (!channel) throw new Error("You cannot send to this conversation.");
 		if (!Attacher || upload.kind !== "attach")
 			throw new Error(upload.kind === "none" ? upload.why : "File attachments are not available.");
 		// Recheck the session before sharing captured content. A share may have changed since capture.
-		await run({ action: "state" });
+		async function recheck() {
+			if (!view || !(await run({ action: "state" }, view)).state) throw new Error("Browser access changed.");
+		}
+		await recheck();
 		const parts = await feedback(annotations, message, upload.attach);
+		await recheck();
 		const result = await submit.run((ctx) => channel.submit({ parts, whenBusy: "steer", requestId: uuidv7() }, ctx));
 		if (result.kind !== "done")
 			throw new Error(result.kind === "failed" ? result.error : "Sending feedback is already in progress.");
@@ -121,7 +129,15 @@ function Connected({ session, conversation }: { session: SessionId; conversation
 	return (
 		<>
 			{Attacher && <Attacher where={where} report={setUpload} />}
-			<BrowserPane run={run} send={send} />
+			<BrowserPane
+				run={run}
+				send={send}
+				nameOf={(id) =>
+					people.kind === "ready"
+						? people.rows.find((row) => row.party.kind === "person" && row.party.person === id)?.name
+						: undefined
+				}
+			/>
 		</>
 	);
 }
