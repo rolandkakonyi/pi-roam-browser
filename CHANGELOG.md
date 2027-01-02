@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- The optional MoQ video stream and its relay settings. All panes now use JPEG frames over Pi’s existing connection.
+
 ## [0.2.0]
 
 ### Added

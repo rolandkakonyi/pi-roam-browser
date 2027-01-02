@@ -99,10 +99,8 @@ export const Command = union([
 		since: opt(int()),
 		popupId: opt(popup.popup),
 		popupSince: opt(int()),
-		video: opt(obj({ id: str({ min: 1, max: 64 }), playing: bool(), lag: opt(int({ min: 0, max: 60000 })) })),
 		pane: opt(obj(parameters.resize)),
 	}),
-	obj({ action: lit("video"), ...tab }),
 	obj({ action: lit("openPopup"), ...tab, url, confirmAction: str({ min: 1, max: 128 }) }),
 	obj({ action: lit("dismissPopup"), ...popup }),
 	obj({ action: lit("popupClick"), ...popup, ...position }),
@@ -167,10 +165,7 @@ export type BrowserState = {
 	/** JPEG bytes, sent separately from the JSON reply. */
 	frame?: Uint8Array<ArrayBuffer>;
 };
-export type VideoTicket = { id: string; tab: string; url: string };
 export type Reply = {
-	video?: VideoTicket;
-	videoMode?: "available" | "busy" | "active";
 	popupId?: string;
 	sharing?: Sharing;
 	state?: BrowserState;

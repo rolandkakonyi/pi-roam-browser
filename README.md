@@ -54,11 +54,7 @@ People in the same conversation see the same page. The footer briefly identifies
 
 ### Streaming and high-density displays
 
-The browser is hybrid because it can send the same Chromium page to the pane in two ways. By default, JPEG frames travel over Pi’s existing connection. For a slower link, the owner can configure [adaptive video](#remote-video) and select **Video**. If video stops, the pane returns to JPEG without reloading the page. Input and permissions stay on Pi’s connection either way.
-
-[SSH routing](#choose-the-browser-network) is a separate choice. For example, Chromium on your Mac can open a development server on an SSH host while you view the page as JPEGs. No browser installation is needed on that host.
-
-The pane requests the latest JPEG one at a time. If nothing changed, the server waits for a new frame or up to 200 ms before refreshing access, layout and page information. Input doesn't wait for a frame. Animated pages can use more bandwidth than the timer-based stream.
+The pane requests one JPEG at a time over Pi’s existing connection. If nothing changed, the server waits for a new frame or up to 200 ms before refreshing access, layout and page information. Input doesn't wait for a frame. Animated pages can use more bandwidth.
 
 The pane keeps the last complete frame visible while it decodes the next one. If frames arrive faster than it can draw them, it skips ahead to the newest waiting frame. Browsers without bitmap or canvas support use an image element instead.
 
@@ -68,25 +64,11 @@ Set `PI_BROWSER_DEVICE_SCALE=2` when starting the Pi server to opt into 2× capt
 
 Actions are off by default. To enable **one** reviewed, unpacked Chromium action for the server owner, set `PI_BROWSER_ACTION` to its absolute directory in the Pi Roam server environment and restart Pi Roam. Keep that directory outside working folders, writable only by trusted administrators. The server snapshots the files at startup. Restart after changes or unset the variable and restart to disable it. The pane and Pi tools cannot install extensions or choose a path.
 
-1. In an owner-only session on **This device**, open an HTTP(S) page. Stop video and browser sharing in **every session in this project** first.
+1. In an owner-only session on **This device**, open an HTTP(S) page. Stop browser sharing in **every session in this project** first.
 2. Select **Action** beside the address. Check the name, version and site before choosing **Pause Pi and open action**. This always pauses Pi across the project, even in collaborative mode.
 3. Click or type simple text in the popup. Escape or click outside to dismiss. Check the page before **Resume**. Changes made to the page or account can outlive dismissal and may be visible to Pi.
 
 **Trust the code, not just its permissions.** The action can access the signed-in page, enumerate and manage tabs across project conversations and transmit information. Separate Chromium windows help route the action; they are not a security boundary. Do not use unreviewed extensions. See [supported files and tab routing](CONTRIBUTING.md#private-action-contract). This is not a Web Store installer, general extension manager or desktop toolbar.
-
-### Remote video
-
-When the pane and the Pi server are on different machines, the owner can choose **Video** for an adaptive H.264 stream over WebTransport (MoQ transport draft 22). Only the page pixels travel over UDP. The pane still uses Pi for access, navigation, input, takeover, annotations and diagnostics. Select **Video** again to switch back to JPEG. Closing the pane, switching tabs or losing video also ends the stream.
-
-This is optional and off by default. On the Pi server, provision a trusted [moq-relay 0.22.4](https://github.com/moq-dev/moq/releases) binary for your OS and set all three variables before starting Pi:
-
-- `PI_BROWSER_MOQ_RELAY`: absolute path to the executable, not a URL.
-- `PI_BROWSER_MOQ_ADDRESS`: one local IPv4 address reachable directly from the viewer, preferably on a trusted private network. Use `127.0.0.1` for a same-machine test. Wildcard binds are rejected.
-- `PI_BROWSER_MOQ_PORT`: unused UDP port from 1024 through 65535 on that address.
-
-Do not start a relay yourself. Choosing Video launches a temporary relay and a separate sandboxed Chromium encoder on that server. Both ends pin the generated certificate. A reverse proxy or Pi’s HTTPS tunnel alone does not provide UDP reachability. If the viewer lacks WebTransport or WebCodecs, keep using JPEG.
-
-One private owner pane per server can stream video at a time. Shared sessions and SSH browsers use JPEG. The encoder converts the existing JPEG capture to video; it needs extra CPU or GPU resources and may soften text. It prefers hardware encoding where available. Keep the capture at or below 1920 × 1080 pixels, including the device scale. The bitrate target starts at 2.5 Mbps and adapts between 0.5 and 6 Mbps based on changes in delivery delay; this is not a hard bandwidth cap.
 
 ### Test a responsive layout
 

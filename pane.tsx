@@ -140,7 +140,6 @@ function ActionButton({ state, act, tab }: { state: BrowserState; act: Action; t
 }
 
 function Navigation({
-	connecting,
 	state,
 	act,
 	address,
@@ -148,7 +147,6 @@ function Navigation({
 	state: BrowserState;
 	act: Action;
 	address: RefObject<HTMLInputElement | null>;
-	connecting: boolean;
 }) {
 	const tab = state.tabs.find((t) => t.id === state.active);
 	const [draft, setDraft] = useState<string>();
@@ -236,7 +234,7 @@ function Navigation({
 				<button type="submit" disabled={!draft?.trim()}>
 					Go
 				</button>
-				{!connecting && state.toolbar && tab && (
+				{state.toolbar && tab && (
 					<ActionButton key={`${state.toolbar.id}:${tab.url}`} tab={tab} state={state} act={act} />
 				)}
 			</form>
@@ -731,13 +729,7 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 							</button>
 						</div>
 					)}
-					<Navigation
-						key={`nav-${state.active}`}
-						connecting={browser.connecting}
-						state={state}
-						act={act}
-						address={address}
-					/>
+					<Navigation key={`nav-${state.active}`} state={state} act={act} address={address} />
 					<div className={styles.row}>
 						<button
 							type="button"
@@ -753,29 +745,6 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 							<ComputerIcon size={16} />
 							{size}
 						</button>
-						{browser.videoMode && owner && (
-							<button
-								type="button"
-								aria-pressed={!!browser.video}
-								disabled={browser.connecting || (!browser.video && browser.videoMode !== "available")}
-								aria-label={browser.video ? "Video on" : "Video"}
-								aria-busy={browser.connecting}
-								onClick={browser.toggleVideo}
-								title={
-									browser.videoFailed
-										? "Video disconnected. Using JPEG."
-										: browser.video
-											? "Switch back to JPEG"
-											: browser.connecting
-												? "Connecting…"
-												: browser.videoMode === "busy"
-													? "Video in use"
-													: "Use a direct encrypted video connection to this Pi server"
-								}
-							>
-								{browser.connecting ? "…" : "Video"}
-							</button>
-						)}
 						<button
 							type="button"
 							aria-label="Annotate"
@@ -837,7 +806,6 @@ function Pane({ browser, run, send, nameOf }: BrowserProps & { browser: ReturnTy
 							shared={!!sharing && sharing.mode !== "private"}
 							url={activeUrl(state)}
 							frame={state.frame}
-							video={browser.video}
 							viewport={state.viewport}
 							pendingSize={owner && state.fitPane && !showNotes ? pendingSize : undefined}
 							mode={showNotes ? "annotate" : tool === "elements" ? "inspect" : undefined}

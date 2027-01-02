@@ -298,11 +298,6 @@ class Project {
 		for (const group of this.groups.values()) group.active?.wake();
 	}
 
-	videoTab(conversation: string, id: string) {
-		const tab = this.groups.get(conversation)?.active;
-		if (tab?.id === id && !this.popup && !this.desktop && !this.expired) return tab;
-	}
-
 	waitForChange(conversation: string, since: number, popupId?: string, popupSince?: number) {
 		if (popupId) {
 			const popup = this.popupFor(conversation);
@@ -686,21 +681,6 @@ export class BrowserEngine {
 		return this.projects.get(profileKey(scope))?.waitForChange(groupName(scope), since, popupId, popupSince);
 	}
 
-	// Reading a video frame must never create a profile, switch tabs or extend its lifetime.
-	videoTab(scope: Scope, id: string) {
-		if (
-			scope.agent ||
-			scope.participant ||
-			scope.locked ||
-			scope.grant ||
-			scope.machine ||
-			!scope.session ||
-			this.grants.has(scope.session)
-		)
-			return;
-		return this.projects.get(scope.project)?.videoTab(scope.conversation, id);
-	}
-
 	grantFor(session: string) {
 		return this.grants.get(session);
 	}
@@ -742,15 +722,7 @@ export class BrowserEngine {
 	private chromium: typeof chromium;
 	private idleMs: number;
 	private readonly action?: PrivateAction;
-	private readonly streaming?: (project: string) => boolean;
-	constructor(
-		root: string,
-		browser: typeof chromium,
-		idleMs = idleTimeout,
-		action?: PrivateAction,
-		streaming?: (project: string) => boolean,
-	) {
-		this.streaming = streaming;
+	constructor(root: string, browser: typeof chromium, idleMs = idleTimeout, action?: PrivateAction) {
 		this.action = action;
 		this.root = root;
 		this.chromium = browser;
@@ -845,10 +817,7 @@ export class BrowserEngine {
 			this.projects.set(key, project);
 		}
 		const toolbar = () =>
-			privateOwner &&
-			project.toolbar &&
-			!this.streaming?.(scope.project) &&
-			![...this.grants.values()].some((entry) => entry.project === scope.project);
+			privateOwner && project.toolbar && ![...this.grants.values()].some((entry) => entry.project === scope.project);
 		try {
 			if (popup) {
 				if (!toolbar()) throw new Error("Extensions require a private project profile.");

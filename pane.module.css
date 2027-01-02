@@ -205,16 +205,6 @@
 .input[data-mode] {
 	cursor: crosshair;
 }
-.input iframe:not([data-ready]) {
-	visibility: hidden;
-}
-.input iframe {
-	position: absolute;
-	inset: 0;
-	border: 0;
-	pointer-events: none;
-}
-.input iframe,
 .input canvas,
 .input img {
 	width: 100%;

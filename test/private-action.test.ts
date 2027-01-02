@@ -61,14 +61,7 @@ test("extension actions are off by default", async (t) => {
 test("bind a transient popup to one private conversation, page and pause", async (t) => {
 	const { root, fixture } = await actionFixture(t);
 	const action = await readAction(fixture);
-	let streaming: string | undefined;
-	const engine = new BrowserEngine(
-		join(root, "profiles"),
-		chromium,
-		undefined,
-		action,
-		(project) => streaming === project,
-	);
+	const engine = new BrowserEngine(join(root, "profiles"), chromium, undefined, action);
 	// actionFixture registered directory removal first. Release Chromium’s
 	// profile lock before the test runner starts those FIFO after hooks.
 	await using cleanup = new AsyncDisposableStack();
@@ -96,12 +89,6 @@ test("bind a transient popup to one private conversation, page and pause", async
 		assert.ok(popupId);
 		return until(async () => (await state(a)).popup, "first frame");
 	};
-	streaming = a.project;
-	assert.equal((await state(b)).toolbar, undefined);
-	await assert.rejects(engine.run(a, open), /private/);
-	streaming = undefined;
-	const otherTab = (await state(b)).active;
-	assert.ok(engine.videoTab(b, otherTab));
 	assert.deepEqual(first.toolbar, action.info);
 	assert.equal(first.toolbar?.name, "Popup probe");
 	await assert.rejects(engine.run(a, { ...open, confirmAction: "stale" }), /Confirm/);
@@ -118,7 +105,6 @@ test("bind a transient popup to one private conversation, page and pause", async
 	await engine.run(a, { action: "collaborate", enabled: true });
 	assert.equal((await state(a)).control, "idle");
 	const { id, jpeg, revision } = await launchPopup();
-	assert.equal(engine.videoTab(b, otherTab), undefined);
 	assert.ok(jpeg);
 	assert.equal((await engine.run(a, { action: "state" })).state?.popup, undefined);
 	const snapshot = await state(a);
@@ -155,7 +141,6 @@ test("bind a transient popup to one private conversation, page and pause", async
 	await engine.run(b, { action: "dismissPopup", popup: id });
 	assert.equal((await state(a)).popup?.id, id);
 	await engine.run(b, { action: "resume" });
-	assert.ok(engine.videoTab(b, otherTab));
 	assert.deepEqual(await extensions(), []);
 	await engine.run(a, { action: "popupClick", popup: id, x: 40, y: 150 });
 	assert.equal((await state(a)).control, "idle");

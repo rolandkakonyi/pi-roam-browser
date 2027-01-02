@@ -441,30 +441,6 @@ test("project authentication persists, tabs are conversation-scoped and other pr
 	await assert.rejects(run({ action: "navigate", url: "file:///etc/hosts" }), /HTTP/);
 });
 
-test("a private video source expires on a tab switch or grant change", async (t) => {
-	const { engine, folder, state, human, run } = await fixture(t);
-	const { active } = await until(state, (s) => !!s.frame);
-	const owner = { project: "project", conversation: "main", agent: false, folder, session: "test" };
-	assert.ok(engine.videoTab(owner, active));
-	for (const change of [
-		{ agent: true },
-		{ participant: true },
-		{ locked: true },
-		{ conversation: "other" },
-		{ project: "other" },
-	]) {
-		assert.equal(engine.videoTab({ ...owner, ...change }, active), undefined);
-	}
-	await assert.rejects(run({ action: "video", tab: active }), /reserved/);
-	await human({ action: "new" });
-	assert.equal(engine.videoTab(owner, active), undefined);
-	await human({ action: "switch", tab: active });
-	assert.ok(engine.videoTab(owner, active));
-	await run({ action: "share", mode: "isolated" }, owner);
-	assert.equal(engine.videoTab(owner, active), undefined);
-	assert.equal(engine.videoTab({ ...owner, grant: engine.grantFor("test") }, active), undefined);
-});
-
 test("isolated sharing starts fresh, restricts participants and revokes their access", async (t) => {
 	const { engine, run, human, state, evaluate, url } = await fixture(t);
 	await run({ action: "navigate", url });

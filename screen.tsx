@@ -16,11 +16,9 @@ import styles from "./pane.module.css";
 import type { Command, Point, Region, Viewport } from "./protocol.ts";
 import { pagePoint, useTouch } from "./touch.ts";
 import type { Action, Run } from "./use-browser.ts";
-import { VideoCanvas, type VideoViewer } from "./video-viewer.tsx";
 
 type ScreenProps = {
 	frame?: Uint8Array<ArrayBuffer>;
-	video?: VideoViewer;
 	viewport: Viewport;
 	pendingSize?: React.RefObject<Viewport | undefined>;
 	mode: "annotate" | "inspect" | undefined;
@@ -63,7 +61,6 @@ function keyCommand(event: KeyboardEvent): Command | undefined {
 
 export function Screen({
 	frame,
-	video,
 	viewport,
 	pendingSize,
 	mode,
@@ -301,9 +298,7 @@ export function Screen({
 						}
 					}}
 				>
-					{frame && <FrameSurface frame={frame} />}
-					{video && <VideoCanvas viewer={video} />}
-					{!frame && !video && <div className={styles.empty}>Waiting for page…</div>}
+					{frame ? <FrameSurface frame={frame} /> : <div className={styles.empty}>Waiting for page…</div>}
 				</div>
 				{selection && <div className={styles.region} style={bounds(selection, viewport)} />}
 				{children}
