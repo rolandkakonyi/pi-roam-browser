@@ -97,7 +97,25 @@ class Tab {
 		this.nextTitleAt = performance.now() + titleIntervalMs;
 	}
 
-	async resize({ width, height }: Viewport) {
+	// Pane measurements and explicit presets arrive independently. Check the
+	// mode in order, and never overlap two stop/resize/start sequences.
+	private resizing = Promise.resolve();
+	updateViewport(change: "fit" | { pane: Viewport } | Viewport, signal?: AbortSignal) {
+		const next = this.resizing.then(async () => {
+			signal?.throwIfAborted();
+			if (change === "fit") this.fitPane = true;
+			else if ("pane" in change) {
+				if (this.fitPane) await this.resize(change.pane);
+			} else {
+				await this.resize(change);
+				this.fitPane = false;
+			}
+		});
+		this.resizing = next.catch(() => {});
+		return next;
+	}
+
+	private async resize({ width, height }: Viewport) {
 		if (![width, height].every((size) => Number.isInteger(size) && size >= 100 && size <= 4096))
 			throw new Error("Viewport dimensions must be integers between 100 and 4096");
 		const current = this.page.viewportSize();
@@ -612,7 +630,7 @@ class Project {
 
 	private async act(group: Group, command: Command, folder: string, signal?: AbortSignal): Promise<Reply> {
 		if (command.action === "state") {
-			if (group.active?.fitPane && command.pane) await group.active.resize(command.pane);
+			if (command.pane) await group.active?.updateViewport({ pane: command.pane });
 			return { state: await this.state(group, command.since, true) };
 		}
 		if (command.action === "tabs") return { result: await this.state(group) };
@@ -637,12 +655,11 @@ class Project {
 		)
 			throw new Error("The page changed. Confirm the file transfer again.");
 		if (command.action === "fit") {
-			tab.fitPane = true;
+			await tab.updateViewport("fit");
 			return {};
 		}
 		if (command.action === "resize") {
-			await tab.resize(command);
-			tab.fitPane = false;
+			await tab.updateViewport(command, signal);
 			return { result: tab.page.viewportSize() };
 		}
 		return tab.act(command, folder, signal);

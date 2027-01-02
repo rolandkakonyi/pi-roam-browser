@@ -93,6 +93,29 @@ test("pane measurements resize automatic tabs without taking over or replacing a
 	assert.equal((await human({ action: "state", pane })).state!.fitPane, false);
 });
 
+test("a pane measurement during a preset change cannot undo the selected viewport", async (t) => {
+	const { human, state } = await fixture(t);
+	const launch = t.mock.method(chromium, "launchPersistentContext");
+	await state();
+	const context = await launch.mock.calls[0].result!;
+	const page = context.pages()[0];
+	const mobile = { width: 390, height: 844 };
+	const pane = { width: 378, height: 493 };
+	const setSize = page.setViewportSize.bind(page);
+	let measurement: ReturnType<typeof human> | undefined;
+	t.mock.method(page, "setViewportSize", async (size: typeof mobile) => {
+		await setSize(size);
+		if (size.width === mobile.width) measurement = human({ action: "state", pane });
+	});
+
+	await human({ action: "resize", ...mobile });
+	assert.ok(measurement);
+	await measurement;
+	const fixed = await state();
+	assert.equal(fixed.fitPane, false);
+	assert.deepEqual(fixed.viewport, mobile);
+});
+
 test("unchanged frames wait for new pixels, takeover or a bounded metadata refresh", async (t) => {
 	const { engine, state, human, run, evaluate, folder } = await fixture(t);
 	const scope = { project: "project", conversation: "main", agent: false, folder };

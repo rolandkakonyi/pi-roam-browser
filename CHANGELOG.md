@@ -28,6 +28,7 @@
 ### Fixed
 
 - Finish closing the owner's private extension popup before applying a newly shared browser.
+- Keep the selected viewport when a pane measurement arrives during a resize, so annotations use the chosen dimensions.
 - Drop stale screencast images with the wrong pixel dimensions after a viewport resize.
 - Match streamed pixels to the pane on high-density hosts, release a held mouse after a gesture reset, and preserve Find focus when menus close.
 - A failed screencast connection during tab navigation no longer leaves the pane permanently disconnected.
