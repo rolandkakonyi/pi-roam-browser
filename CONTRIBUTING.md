@@ -31,7 +31,7 @@ The source animates text at 800×600 CSS pixels. A second browser at 2× density
 
 The receiver reads a pixel marker on animation ticks. FPS counts distinct sampled frames, not physical display refreshes. Latency runs from sending each of five synthetic keys to seeing its updated marker. The probe checks the final application result across runs and reports text-crop PSNR against the 2× reference, JPEG payload rate and approximate combined Chromium CPU cores (excluding Node).
 
-This isolates capture, pacing and decoding. It does not exercise React, Pi's transport, real packet loss or video codecs. Simulated links delay each response by propagation and payload size; they do not model congestion control.
+This isolates capture, pacing and decoding. It does not exercise React, Pi's transport or real packet loss. Simulated links delay each response by propagation and payload size; they do not model congestion control.
 
 ### Sample the Pi pane
 
@@ -44,18 +44,6 @@ node --import @earendil-works/pi-roam/v1/testing/register --test test/stream/pan
 This launches a disposable Pi Roam server and sandboxed Chromium for the host and the streamed fixture. The `PANE` JSON records the active renderer (`canvas` or `img`), distinct image markers sampled at animation ticks, and nine key-to-pixel timings including Playwright dispatch. `decoding` counts ticks where the image element has no readable frame while loading, not the time spent decoding. A canvas keeps the previous frame available. It checks click coordinates, device-pixel stripe contrast and the final application result. It does not measure physical display refreshes. Set `PI_BROWSER_DEVICE_SCALE=2` for an independent HiDPI check.
 
 For a comparison, use the same test files, dependencies and machine for both plugin revisions. Run one fresh process per trial, warm up each revision once and alternate baseline and candidate at least five more times. Compare only matching output hashes and execution contexts.
-
-### Test the optional video connection
-
-With a trusted moq-relay 0.22.4 binary available, run the two loopback tests separately:
-
-```sh
-export PI_BROWSER_MOQ_RELAY=/absolute/path/to/moq-relay
-node --test test/moq/relay-auth.ts
-node --import @earendil-works/pi-roam/v1/testing/register --test test/moq/pane.ts
-```
-
-These use temporary ports, generated certificates, one-use relay grants and synthetic pages. The pane test needs an H.264-capable Playwright Chromium with WebTransport. It checks decoded colors after mouse and keyboard input, manual and failure fallback to JPEG, and tab switching. The regular suites need no relay.
 
 ### Private action contract
 

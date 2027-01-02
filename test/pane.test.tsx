@@ -490,11 +490,18 @@ it("paints complete frames, skips superseded JPEGs and discards late decodes aft
 	assert.match(fallback.getAttribute("src")!, /^blob:/);
 });
 
-it("revokes each frame URL when it is replaced or the screen closes", async (t) => {
+it("keeps the JPEG across metadata updates and revokes it on replacement or close", async (t) => {
 	const revoke = t.mock.method(URL, "revokeObjectURL");
 	const { state } = await render();
+	// Wait past StrictMode's mount replay before comparing object URLs.
+	state.control = "human";
+	await page.screen.findByRole("button", { name: "Resume" });
 	const image = page.screen.getByAltText("Browser page") as HTMLImageElement;
 	const first = image.src;
+	state.control = "idle";
+	await page.screen.findByText("Ready");
+	assert.equal(page.screen.getByAltText("Browser page").getAttribute("src"), first);
+	assert.ok(!revoke.mock.calls.some((call) => call.arguments[0] === first));
 	state.frame = new Uint8Array([0xff, 0xd8, 0xff]);
 	state.revision++;
 	await waitFor(() => assert.notEqual(image.src, first));
