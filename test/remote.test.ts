@@ -48,7 +48,8 @@ async function fixture(t: TestContext) {
 	const cleanup = new AsyncDisposableStack();
 	t.after(() => cleanup.disposeAsync());
 	const home = await mkdtemp(join(tmpdir(), "browser-ssh-"));
-	cleanup.defer(() => rm(home, { recursive: true, force: true }));
+	// Windows can briefly retain the helper’s working directory after connection.close().
+	cleanup.defer(() => rm(home, { recursive: true, force: true, maxRetries: 3 }));
 	const daemon = piEnvDaemons().local;
 	assert.ok(daemon);
 	const connection = new Connection({ command: [daemon] });
