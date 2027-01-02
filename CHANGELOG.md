@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 
 - Stream private browser pixels as optional adaptive H.264 video over an owner-configured MoQ connection.

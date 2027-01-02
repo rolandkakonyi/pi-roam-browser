@@ -14,12 +14,12 @@ In **Plugins → Add plugin**, paste the following source, review it and install
 npm:pi-roam-browser
 ```
 
-To follow the development branch instead, use `git:github.com/rolandkakonyi/pi-roam-browser@main`.
+To install from Git, use `git:github.com/rolandkakonyi/pi-roam-browser@v0.2.0` for this release or `git:github.com/rolandkakonyi/pi-roam-browser@main` for development. If Pi can’t use an npm source, try the Git source with `npm` on the Pi server’s `PATH` so it can install dependencies.
 
 Open a session with a working folder on **This device**, then choose **+ → Browser**. Select **Install Chromium** if prompted. The plugin downloads Playwright's matching Chromium build on the Pi Roam server. It doesn't use your personal Chrome profile.
 
 - **Requirements:** Pi Roam 1.10 or later in the 1.x series, network access for installation, and a host that supports sandboxed Chromium. For Linux setup, see [Contributing](CONTRIBUTING.md#run-locally).
-- **Updates:** To pin a release, use `npm:pi-roam-browser@0.1.1` or replace `@main` in the Git source with a [published tag](https://github.com/rolandkakonyi/pi-roam-browser/releases). Install only sources you trust: plugin code runs on the server.
+- **Updates:** To pin a release, use `npm:pi-roam-browser@0.2.0` or the Git source with a [published tag](https://github.com/rolandkakonyi/pi-roam-browser/releases). Install only sources you trust: plugin code runs on the server.
 
 ## Try it
 
@@ -53,6 +53,10 @@ People in the same conversation see the same page. The footer briefly identifies
 - Use **Find in page** or Cmd/Ctrl+F. Enter searches forward, Shift+Enter searches backward and Escape closes the bar. Cmd/Ctrl+L, R, T and W select the address, reload, open a tab and close a tab. The browser hosting Pi Roam may reserve shortcuts; use the pane controls instead.
 
 ### Streaming and high-density displays
+
+The browser is hybrid because it can send the same Chromium page to the pane in two ways. By default, JPEG frames travel over Pi’s existing connection. For a slower link, the owner can configure [adaptive video](#remote-video) and select **Video**. If video stops, the pane returns to JPEG without reloading the page. Input and permissions stay on Pi’s connection either way.
+
+[SSH routing](#choose-the-browser-network) is a separate choice. For example, Chromium on your Mac can open a development server on an SSH host while you view the page as JPEGs. No browser installation is needed on that host.
 
 The pane requests the latest JPEG one at a time. If nothing changed, the server waits for a new frame or up to 200 ms before refreshing access, layout and page information. Input doesn't wait for a frame. Animated pages can use more bandwidth than the timer-based stream.
 
